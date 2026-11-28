@@ -1,6 +1,7 @@
 package org.ferretlang.jetbrains.integration
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
@@ -134,7 +135,7 @@ class FerretCollectionInspectionIntegrationTest {
         }
     }
 
-    @Test fun cancellingHeldPageInterruptsOnlyItsWireOperation() = runBlocking {
+    @Test fun cancellingHeldAndQueuedPagesSkipsTheirWireReads() = runBlocking {
         withTimeout(30_000) {
             WireHost.start(root, controlled = true).use { host ->
                 inspect("LET rows = DEMO::INSPECTED(\"known\", 10000)\nRETURN rows", host) { stop, frame ->
@@ -142,13 +143,18 @@ class FerretCollectionInspectionIntegrationTest {
                     host.command("arm", "variables")
                     host.await("armed", token = "variables")
                     coroutineScope {
-                        val pending = async(kotlinx.coroutines.Dispatchers.IO) { session.variables(stop, ref, indexed, 0, 100) }
+                        val pending = async(start = CoroutineStart.UNDISPATCHED) { session.variables(stop, ref, indexed, 0, 100) }
                         host.await("held", token = "variables")
+                        // Enter the session's ordered queue before cancelling either request.
+                        val queued = async(start = CoroutineStart.UNDISPATCHED) { session.variables(stop, ref, indexed, 100, 1) }
+                        queued.cancelAndJoin()
                         pending.cancelAndJoin()
                         host.await("interrupted", token = "variables")
                     }
-                    val live = requireNotNull(session.variables(stop, ref, indexed, 100, 1)).variables.single()
-                    assertEquals("100", live.name)
+                    requireNotNull(session.evaluate(stop, frame, "rows"))
+                    assertEquals(0L, host.await("evaluated", 2).get("reads").asLong)
+                    val live = requireNotNull(session.variables(stop, ref, indexed, 200, 1)).variables.single()
+                    assertEquals("200", live.name)
                 }
             }
         }

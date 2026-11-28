@@ -493,10 +493,9 @@ groups, and continuations are ordinary handles issued by the daemon.
 The session sends a targeted DAP cancel for an abandoned or timed-out page
 when the adapter supports it. The outgoing LSP4J message supplies its request
 sequence. Both replies remain correlated, including when the page completes
-before cancellation arrives. Alpha.14 can interrupt an active page. A cancel for
-a page still queued behind another request can be acknowledged while the
-daemon goes on to read it, delaying a later step. The EDT rechecks the stop and the target node
-before publishing a page, error, or continuation.
+before cancellation arrives. Alpha.15 can interrupt an active page and cancel
+a queued page before it reads from the runtime. The EDT rechecks the stop and
+the target node before publishing a page, error, or continuation.
 
 Handles are opaque and valid only while paused. Invalidate inspection work
 when execution resumes, steps, or terminates. Guard all asynchronous results

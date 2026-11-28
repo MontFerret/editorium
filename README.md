@@ -101,7 +101,7 @@ and the daemon's nested-symlink restrictions still apply.
 
 [`ferretd.json`](ferretd.json) is the sole version pin for both the daemon
 bundled in distributions and the ferretd protocol schemas used to generate
-editor clients. The current pin is `1.0.0-alpha.14`, which advertises API 1.4.
+editor clients. The current pin is `1.0.0-alpha.15`, which advertises API 1.4.
 Both editors request API 1.1 for local execution and accept API major 1 with
 minor 1 or later. Catalog-based runtime selection requires API 1.3. VS Code
 Wire Run and Debug require API 1.4. External applications must support Wire

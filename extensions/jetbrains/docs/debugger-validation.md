@@ -2,7 +2,7 @@
 
 ## November 28, 2026 paginated inspection
 
-The macOS arm64 tests used the checksum-verified alpha.14 daemon and an
+The macOS arm64 tests used the checksum-verified alpha.15 daemon and an
 independent Wire v2 application. Both link API alpha.22, Core alpha.63, and
 Wire alpha.6. Both protocol generators and drift checks passed with identical
 client output. Plugin Verifier reported compatible for IDEA 2026.2.0.1 and
@@ -31,10 +31,12 @@ displayed its single child, `777`. Both rendered trees showed only that child
 after delivery.
 
 With two pages outstanding, alpha.14 acknowledged both cancels but performed
-one child read for the queued page. The candidate daemon returned `cancelled`
-for both pages, performed zero reads, and accepted the following step in the
-same external Wire fixture. Released-binary qualification requires a published
-prerelease containing the daemon fix. [ferretd PR #34](https://github.com/MontFerret/ferretd/pull/34)
+one child read for the queued page. The published alpha.15 daemon returned
+`cancelled` for both pages, performed zero reads, and accepted the following
+step against the same external Wire application. The JetBrains real-process
+regression independently cancelled both requests through the editor session,
+checked the zero read count, and loaded a fresh page from the same stop.
+[ferretd alpha.15 release](https://github.com/MontFerret/ferretd/releases/tag/v1.0.0-alpha.15)
 
 The child-read counter is in the Wire fixture's safe provider. Separate tests
 ran FQL arrays and buffered datasets on both released runtime paths and checked
