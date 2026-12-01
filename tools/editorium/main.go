@@ -71,6 +71,16 @@ func execute(ctx context.Context, args []string) error {
 		return runRelease(ctx, root, args[1], args[2])
 	case "release-ci":
 		return runReleaseCI(root, args[1:])
+	case "ci-refresh-ferretd-checksums":
+		if len(args) != 1 {
+			return usageError("ci-refresh-ferretd-checksums accepts no arguments")
+		}
+		return refreshFerretdChecksums(ctx, root, nil)
+	case "ci-vscode-distribution":
+		if len(args) != 3 {
+			return usageError("ci-vscode-distribution requires an operation and a runner directory")
+		}
+		return runVSCodeDistribution(ctx, root, args[1], args[2])
 	default:
 		return usageError(fmt.Sprintf("unknown command %q", args[0]))
 	}

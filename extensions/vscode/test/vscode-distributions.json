@@ -1,0 +1,18 @@
+{
+  "version": "1.95.0",
+  "commit": "912bb683695358a54ae0c670461738984cbb5b95",
+  "platforms": {
+    "linux-x64": {
+      "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/912bb683695358a54ae0c670461738984cbb5b95/code-stable-x64-1730152418.tar.gz",
+      "sha256hash": "a554f06f714971e4d3558b16eedbcd22aa6da6c004e64fb6a42efc6b8a9e8e89"
+    },
+    "darwin-arm64": {
+      "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/912bb683695358a54ae0c670461738984cbb5b95/VSCode-darwin-arm64.zip",
+      "sha256hash": "f749e23465007df991c16a047c1be8bc2e9b7916434cfe7b3e5fd71194ca968f"
+    },
+    "win32-x64": {
+      "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/912bb683695358a54ae0c670461738984cbb5b95/VSCode-win32-x64-1.95.0.zip",
+      "sha256hash": "0ad888c558147bc2cd22afd85be536b25fbe8cfca062980978bbb2b0bd7434db"
+    }
+  }
+}

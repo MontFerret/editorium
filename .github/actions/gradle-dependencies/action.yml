@@ -1,0 +1,36 @@
+name: Restore or snapshot Gradle dependencies
+description: Retain Gradle module artifacts and resolution metadata in a platform-specific cache.
+inputs:
+  operation:
+    description: Restore the cached modules or collect a snapshot for the post-job save
+    default: restore
+  write:
+    description: Whether this job is the designated cache writer
+    default: 'false'
+outputs:
+  hit:
+    description: Whether the exact key was restored
+    value: ${{ steps.cache.outputs.hit }}
+runs:
+  using: composite
+  steps:
+    - name: Set up Gradle
+      if: inputs.operation == 'restore'
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        cache-disabled: true
+
+    - id: cache
+      if: inputs.operation == 'restore'
+      uses: ./.github/actions/dependency-cache
+      with:
+        key: editorium-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('extensions/jetbrains/gradle/wrapper/gradle-wrapper.properties', 'extensions/jetbrains/settings.gradle.kts', 'extensions/jetbrains/build.gradle.kts') }}
+        path: ${{ runner.temp }}/editorium-gradle-modules
+        write: ${{ inputs.write }}
+
+    - name: Copy Gradle dependency files
+      if: inputs.operation == 'snapshot' || steps.cache.outputs.hit == 'true'
+      shell: bash
+      env:
+        GRADLE_CACHE_OPERATION: ${{ inputs.operation }}
+      run: node "$GITHUB_ACTION_PATH/snapshot.mjs" "$GRADLE_CACHE_OPERATION"

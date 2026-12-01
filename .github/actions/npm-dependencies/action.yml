@@ -1,0 +1,27 @@
+name: Install npm dependencies
+description: Restore npm's content-addressed downloads and install dependencies from the lockfile.
+inputs:
+  write:
+    description: Whether this job is the designated cache writer
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+
+    - id: npm-cache
+      shell: bash
+      run: echo "path=$(npm config get cache)/_cacache" >> "$GITHUB_OUTPUT"
+
+    - uses: ./.github/actions/dependency-cache
+      with:
+        key: editorium-npm-v1-${{ runner.os }}-${{ runner.arch }}-node22-${{ hashFiles('extensions/vscode/package-lock.json') }}
+        path: ${{ steps.npm-cache.outputs.path }}
+        write: ${{ inputs.write }}
+
+    - name: Install dependencies
+      shell: bash
+      working-directory: extensions/vscode
+      run: npm ci --prefer-offline --fetch-retries=2 --fetch-retry-mintimeout=1000 --fetch-retry-maxtimeout=10000 --fetch-timeout=120000

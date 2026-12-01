@@ -3,9 +3,10 @@ name: JetBrains validation
 on:
   push:
     branches:
-      - '**'
+      - main
     paths:
       - '.gitattributes'
+      - '.github/actions/**'
       - '.github/workflows/jetbrains-validation.yml'
       - '.github/workflows/release-jetbrains.yml'
       - 'Makefile'
@@ -20,6 +21,7 @@ on:
   pull_request:
     paths:
       - '.gitattributes'
+      - '.github/actions/**'
       - '.github/workflows/jetbrains-validation.yml'
       - '.github/workflows/release-jetbrains.yml'
       - 'Makefile'
@@ -31,6 +33,7 @@ on:
       - 'tools/editorium/**'
       - '!tools/editorium/vscode.go'
       - '!tools/editorium/vscode_test.go'
+  workflow_dispatch:
   workflow_call:
     inputs:
       strict-qualification:
@@ -53,6 +56,7 @@ permissions:
 
 jobs:
   test:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -75,16 +79,19 @@ jobs:
           distribution: temurin
           java-version: 25
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-
-      - name: Set up Go
-        uses: actions/setup-go@v7
+      - name: Set up Gradle dependencies
+        id: gradle
+        uses: ./.github/actions/gradle-dependencies
         with:
-          go-version-file: fixtures/wire-host/go.mod
-          cache-dependency-path: |
-            fixtures/wire-host/go.sum
-            tools/editorium/go.sum
+          write: 'true'
+
+      - name: Set up Go dependencies
+        uses: ./.github/actions/go-dependencies
+        with:
+          write: 'true'
+
+      - name: Restore ferretd archives
+        uses: ./.github/actions/ferretd-cache
 
       - name: Set up Make
         if: runner.os == 'Windows'
@@ -100,6 +107,11 @@ jobs:
           JETBRAINS_RELEASE_COMMIT: ${{ inputs.commit }}
         run: go -C tools/editorium run . release-ci github-require-absent --tag "$GITHUB_REF_NAME"
 
+      - &refresh-checksums
+        name: Refresh upstream ferretd checksums for release qualification
+        if: inputs.strict-qualification
+        run: go -C tools/editorium run . ci-refresh-ferretd-checksums
+
       - name: Test conformance runner
         run: go -C tools/editorium test -count=1 ./internal/conformance
 
@@ -112,6 +124,12 @@ jobs:
           FERRET_TEST_PASSIVE_HOST_LOSS: ${{ inputs.strict-qualification && '1' || '0' }}
         run: make test jetbrains
 
+      - name: Snapshot Gradle dependencies
+        if: steps.gradle.outputs.hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: ./.github/actions/gradle-dependencies
+        with:
+          operation: snapshot
+
       - name: Preserve test reports
         if: failure()
         uses: actions/upload-artifact@v4
@@ -120,6 +138,7 @@ jobs:
           path: extensions/jetbrains/build/reports/tests/
 
   package:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     name: Build, verify, and package
     env:
       JETBRAINS_RELEASE_COMMIT: ${{ inputs.commit }}
@@ -140,18 +159,20 @@ jobs:
           distribution: temurin
           java-version: 25
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
+      - name: Set up Gradle dependencies
+        uses: ./.github/actions/gradle-dependencies
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
+      - name: Set up Go dependencies
+        uses: ./.github/actions/go-dependencies
+
+      - name: Restore ferretd archives
+        uses: ./.github/actions/ferretd-cache
         with:
-          go-version-file: fixtures/wire-host/go.mod
-          cache-dependency-path: |
-            fixtures/wire-host/go.sum
-            tools/editorium/go.sum
+          write: 'true'
 
       - *release-still-absent
+
+      - *refresh-checksums
 
       - name: Check release tooling
         shell: bash

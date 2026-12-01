@@ -185,25 +185,12 @@ func downloadAndExtractProto(ctx context.Context, client httpDoer, version, dest
 		return err
 	}
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-
-	response, err := client.Do(request)
-	if err != nil {
-		return fmt.Errorf("cannot download %s: %w", url, err)
-	}
-
-	defer response.Body.Close()
-
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return fmt.Errorf("cannot download %s: HTTP %s", url, response.Status)
-	}
-
 	var compressed bytes.Buffer
-	if err := copyLimited(&compressed, response.Body, maximumProtoArchiveSize, "source archive"); err != nil {
-		return fmt.Errorf("cannot extract %s: %w", url, err)
+	if err := downloadDependency(ctx, client, url, func(body io.Reader) error {
+		compressed.Reset()
+		return copyLimited(&compressed, body, maximumProtoArchiveSize, "source archive")
+	}); err != nil {
+		return err
 	}
 
 	gzipReader, err := gzip.NewReader(bytes.NewReader(compressed.Bytes()))

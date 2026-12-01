@@ -3,9 +3,11 @@ name: VS Code validation
 on:
   push:
     branches:
-      - '**'
+      - main
     paths:
       - '.gitattributes'
+      - '.github/actions/**'
+      - '.github/workflows/release-vscode.yml'
       - '.github/workflows/vscode-validation.yml'
       - 'Makefile'
       - 'buf.yaml'
@@ -19,6 +21,8 @@ on:
   pull_request:
     paths:
       - '.gitattributes'
+      - '.github/actions/**'
+      - '.github/workflows/release-vscode.yml'
       - '.github/workflows/vscode-validation.yml'
       - 'Makefile'
       - 'buf.yaml'
@@ -29,6 +33,7 @@ on:
       - 'tools/editorium/**'
       - '!tools/editorium/jetbrains.go'
       - '!tools/editorium/jetbrains_test.go'
+  workflow_dispatch:
   workflow_call:
 
 permissions:
@@ -36,6 +41,7 @@ permissions:
 
 jobs:
   distribution-targets:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
@@ -44,11 +50,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
+      - name: Set up Go dependencies
+        uses: ./.github/actions/go-dependencies
         with:
-          go-version-file: tools/editorium/go.mod
-          cache-dependency-path: tools/editorium/go.sum
+          prefetch-fixture: 'false'
 
       - name: Generate distribution matrix
         id: matrix
@@ -56,6 +61,7 @@ jobs:
         run: echo "matrix=$(go -C tools/editorium run . matrix vscode)" >> "$GITHUB_OUTPUT"
 
   editor-packages:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     name: Test VS Code (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -70,24 +76,27 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Set up npm dependencies
+        uses: ./.github/actions/npm-dependencies
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: extensions/vscode/package-lock.json
+          write: 'true'
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
+      - name: Set up Go dependencies
+        uses: ./.github/actions/go-dependencies
+
+      - name: Restore ferretd archives
+        uses: ./.github/actions/ferretd-cache
+
+      - &refresh-checksums
+        name: Refresh upstream ferretd checksums for release qualification
+        if: github.ref_type == 'tag'
+        run: go -C tools/editorium run . ci-refresh-ferretd-checksums
+
+      - name: Stage pinned VS Code
+        id: vscode
+        uses: ./.github/actions/vscode-distribution
         with:
-          go-version-file: fixtures/wire-host/go.mod
-          cache-dependency-path: |
-            fixtures/wire-host/go.sum
-            tools/editorium/go.sum
-
-      - name: Install dependencies
-        working-directory: extensions/vscode
-        run: npm ci
+          version: pinned
 
       - name: Set up Make
         if: runner.os == 'Windows'
@@ -103,10 +112,14 @@ jobs:
 
       - name: Test extension and pinned daemon with Xvfb
         if: runner.os == 'Linux'
+        env:
+          EDITORIUM_VSCODE_TEST_EXECUTABLE: ${{ steps.vscode.outputs.executable }}
         run: xvfb-run -a make test vscode
 
       - name: Test extension and pinned daemon
         if: runner.os != 'Linux'
+        env:
+          EDITORIUM_VSCODE_TEST_EXECUTABLE: ${{ steps.vscode.outputs.executable }}
         run: make test vscode
 
   vscode-distributions:
@@ -122,22 +135,21 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Set up npm dependencies
+        uses: ./.github/actions/npm-dependencies
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: extensions/vscode/package-lock.json
+          write: ${{ matrix.target == 'darwin-x64' || matrix.target == 'linux-arm64' || matrix.target == 'win32-arm64' }}
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
+      - name: Set up Go dependencies
+        uses: ./.github/actions/go-dependencies
         with:
-          go-version-file: tools/editorium/go.mod
-          cache-dependency-path: tools/editorium/go.sum
+          write: ${{ matrix.target == 'darwin-x64' || matrix.target == 'linux-arm64' || matrix.target == 'win32-arm64' }}
+          prefetch-fixture: 'false'
 
-      - name: Install dependencies
-        working-directory: extensions/vscode
-        run: npm ci
+      - name: Restore ferretd archives
+        uses: ./.github/actions/ferretd-cache
+
+      - *refresh-checksums
 
       - name: Package target VSIX
         env:
@@ -152,21 +164,18 @@ jobs:
       - name: Smoke daemon execution transport
         run: node extensions/vscode/scripts/daemon-smoke.mjs
 
-      - name: Download stable VS Code for the installed test
+      - name: Stage current stable VS Code
         if: matrix.target == 'linux-x64'
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSL --retry 3 --max-time 60 https://update.code.visualstudio.com/api/update/linux-x64/stable/latest -o vscode-release.json
-          url=$(jq -er '.url' vscode-release.json)
-          curl -fsSL --proto '=https' --retry 3 --max-time 180 "$url" -o vscode.tar.gz
-          jq -er '.sha256hash + "  vscode.tar.gz"' vscode-release.json | sha256sum -c -
-          tar -xzf vscode.tar.gz
+        id: stable
+        uses: ./.github/actions/vscode-distribution
+        with:
+          version: stable
 
       - name: Test installed Linux x64 VSIX
         if: matrix.target == 'linux-x64'
         env:
           TARGET: ${{ matrix.target }}
-          VSCODE_TEST_EXECUTABLE_PATH: ${{ runner.temp }}/VSCode-linux-x64/code
+          VSCODE_TEST_EXECUTABLE_PATH: ${{ steps.stable.outputs.executable }}
         run: xvfb-run -a go -C tools/editorium run . test-installed vscode
 
       - name: Upload target VSIX

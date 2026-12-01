@@ -30,6 +30,9 @@ embedded-application queries with the current-host daemon.
 
 ## Repository commands
 
+See [CI dependency caches](docs/ci-caching.md) for validation triggers, cache
+warming, and storage measurement.
+
 GNU Make is the documented monorepo interface. Run `make help` for the concise
 command list and `make extensions` for the sorted integration catalog.
 

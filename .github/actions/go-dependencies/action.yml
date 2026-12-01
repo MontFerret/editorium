@@ -1,0 +1,33 @@
+name: Set up Go dependencies
+description: Set up Go and prefetch the tooling and fixture modules into the module download cache.
+inputs:
+  write:
+    description: Whether this job is the designated cache writer
+    default: 'false'
+  prefetch-fixture:
+    description: Whether this job builds the Wire fixture
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: fixtures/wire-host/go.mod
+        cache: false
+
+    - id: module-cache
+      shell: bash
+      run: echo "path=$(go env GOMODCACHE)/cache/download" >> "$GITHUB_OUTPUT"
+
+    - uses: ./.github/actions/dependency-cache
+      with:
+        key: editorium-go-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/editorium/go.mod', 'tools/editorium/go.sum', 'fixtures/wire-host/go.mod', 'fixtures/wire-host/go.sum') }}
+        path: ${{ steps.module-cache.outputs.path }}
+        write: ${{ inputs.write }}
+
+    - name: Prefetch Go modules
+      shell: bash
+      env:
+        GOWORK: 'off'
+        PREFETCH_WIRE_FIXTURE: ${{ inputs.prefetch-fixture }}
+      run: node "$GITHUB_ACTION_PATH/prefetch.mjs"
