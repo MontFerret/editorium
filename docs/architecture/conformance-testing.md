@@ -312,6 +312,52 @@ The reconnect case terminates the first application with a specific operation he
 
 Per-attempt evidence includes revision paths and hashes, native picker observations, action outcomes, daemon snapshots, adapter and session identities, Run results and cleanup diagnostics, and a separate event stream for each application. Discovery retry retains the existing native tests until the harness can induce a recoverable discovery-only fault against a live replacement process.
 
+### Runtime qualification on December 1, 2026
+
+The development hosts used macOS 26.7.3 arm64, VS Code 1.95.0, IntelliJ IDEA IU-262.8665.337, and `ferretd` 1.0.0-alpha.15. Validation used Go 1.26.0 for Editorium and 1.26.1 for the Wire fixture, Node.js 26.13.1, and Temurin 25.0.4.1. Native Linux, Windows, and installed-editor runtime conformance await qualification.
+
+| Check | Observed result |
+| --- | --- |
+| Shared runtime | The unscoped run passed all 18 attempts. Three scoped runs passed all nine cases on VS Code each time. Two scoped runs passed all nine cases on JetBrains each time. Both VS Code transition cases passed two further scoped repeats after the Reload observer switched to the notification center. All 67 passing attempts recorded clean harness and fixture teardown. |
+| Transitions and reload | Each path and content case kept the held Run and suspended Debug on A. The original Debug retained its local value and adapter identity. Busy Reload left the generation in place. After native completion and Stop, Reload retired that daemon and the replacement Run reached B. Both editors surfaced the malformed configuration as a startup failure and adopted the repaired revision after explicit Reload. |
+| Application loss and recovery | Both editors recorded a failed Run when A exited and retained its close diagnostics. Reload retired the original generation. B executed exactly one Run for the replacement source with result `{"marker":"B","token":"new-operation"}`. Its complete event history contained one connection and one invocation. |
+| Negative assertions | Focused Go tests rejected a wrong default, premature adoption, incorrect provider and application, unexpected cancellation, unretired generation, missing release, and replay. A temporary Go overlay changed the expected provider to `conformance-wrong-provider` in the actual VS Code `runtime.configure` case. The assertion rejected observed `App (wire)` and all harness resources closed. A separate Run-first overlay reproduced the same-path difference above. |
+| Shared regressions | Both editors passed all eleven existing execution cases and the original Wire breakpoint inspection case. |
+| Native regressions | VS Code passed 225 unit tests, its daemon smoke test, and 45 integration tests. JetBrains passed 244 unit and platform tests and 51 integration tests. The Windows argument decoder test was skipped by its host assumption. |
+| Lint and distribution | Both linters and package checks passed. The darwin-arm64 VSIX contained one daemon. The universal JetBrains ZIP contained six daemons and 26 JARs, and Plugin Verifier reported compatibility for all four configured IDE builds. An archive inspection confirmed that the VSIX, ZIP, and packaged JARs excluded the conformance drivers and fixtures. |
+
+Validation used the following commands. The runtime domain ran once unscoped and repeated under each editor scope as described above. The wrong-provider overlay returned failure as intended. The Run-first overlay passed for VS Code and captured the JetBrains discrepancy as a failed assertion.
+
+```sh
+go -C tools/editorium test -count=1 ./...
+go -C tools/editorium vet ./...
+go -C tools/editorium test -count=1 ./internal/conformance -run '^TestRuntime'
+GOWORK=off go -C fixtures/wire-host test -count=1 ./...
+make test SUITE=conformance CASE=runtime
+make test vscode SUITE=conformance CASE=runtime
+make test jetbrains SUITE=conformance CASE=runtime
+make test vscode SUITE=conformance CASE=runtime.config-change
+make test vscode SUITE=conformance CASE=execution
+make test jetbrains SUITE=conformance CASE=execution
+make test vscode SUITE=conformance CASE=debugger
+make test jetbrains SUITE=conformance CASE=debugger
+make test vscode
+make test jetbrains
+make lint vscode
+make lint jetbrains
+make package vscode TARGET=darwin-arm64
+make package-check vscode TARGET=darwin-arm64
+make package jetbrains
+make package-check jetbrains
+python3 .dist/runtime-validation/inspect-packages.py vscode
+python3 .dist/runtime-validation/inspect-packages.py jetbrains
+GOFLAGS="-overlay=$PWD/.dist/runtime-validation/wrong-provider-overlay.json" make test vscode SUITE=conformance CASE=runtime.configure
+GOFLAGS="-overlay=$PWD/.dist/runtime-validation/same-path-run-first-overlay.json" make test vscode SUITE=conformance CASE=runtime.config-change.contents
+GOFLAGS="-overlay=$PWD/.dist/runtime-validation/same-path-run-first-overlay.json" make test jetbrains SUITE=conformance CASE=runtime.config-change.contents
+```
+
+Local command logs are in `.dist/runtime-validation`. The runner retains per-attempt reports and editor and fixture logs in `.dist/conformance`.
+
 ## Capability policy and reporting
 
 The shared case registry owns IDs, assertions, capability requirements, and applicability. A centrally reviewed policy defines **required common** capabilities per integration, **optional** features for which support may vary, and **editor-specific** behavior owned by native suites. A **known platform limitation** qualifies a particular editor, version, OS, and case with a reason, evidence, and review condition. Keep even an approved limitation visible. A driver reports available operations and native observations. It has no authority to waive a requirement.
