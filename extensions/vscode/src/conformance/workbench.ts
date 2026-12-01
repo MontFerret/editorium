@@ -10,6 +10,21 @@ export class Workbench {
     return new Workbench(browser, page);
   }
 
+  async languageFailure(): Promise<string> {
+    const message = this.page.locator('.notifications-toasts .notification-list-item-message')
+      .filter({ hasText: 'Ferret language server failed' });
+    await message.waitFor();
+    return message.innerText();
+  }
+
+  async acceptSuggestion(label: string) {
+    await vscode.commands.executeCommand('editor.action.triggerSuggest');
+    const widget = this.page.locator('.suggest-widget.visible');
+    const item = widget.locator('.monaco-list-row').filter({ has: this.page.getByText(label, { exact: true }) }).first();
+    await item.dblclick();
+    await widget.waitFor({state:'hidden'});
+  }
+
   async catalog() {
     await vscode.commands.executeCommand('ferret.selectRuntime');
     const widget = this.page.locator('.quick-input-widget:visible');

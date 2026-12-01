@@ -1,0 +1,3 @@
+// classify the tokens in this buffer
+let score = 42
+return [score, "hello"]

@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func acceptDriver(conn net.Conn, secret, editor string, trace io.Writer) (*bridge, string, error) {
+func acceptDriver(conn net.Conn, secret, editor string, trace io.Writer, required []string) (*bridge, string, error) {
 	scanner := bufio.NewScanner(conn)
 	scanner.Buffer(make([]byte, 4096), 1024*1024)
 	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -29,7 +29,7 @@ func acceptDriver(conn net.Conn, secret, editor string, trace io.Writer) (*bridg
 	conn.SetReadDeadline(time.Time{})
 	b := newBridge(conn, scanner, trace)
 
-	for _, op := range operations {
+	for _, op := range required {
 		if !slices.Contains(hello.Operations, op) {
 			return nil, hello.Version, errors.Join(fmt.Errorf("required driver operation missing: %s", op), b.shutdown())
 		}

@@ -3,6 +3,8 @@ package org.ferretlang.jetbrains.conformance
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.intellij.openapi.application.ApplicationInfo
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.PlatformTestUtil
 import java.net.InetSocketAddress
@@ -15,7 +17,13 @@ class NativeDriverTest : HeavyPlatformTestCase() {
     override fun getProjectDirOrFile(isDirectoryBasedProject: Boolean): Path = Path.of(System.getenv("EDITORIUM_WORKSPACE"))
 
     fun testServeDriver() {
-        val driver = NativeDebugDriver(project)
+        val language = if (System.getenv("EDITORIUM_CASE").startsWith("language.")) {
+            val content = Path.of(System.getenv("EDITORIUM_WORKSPACE"), "language")
+            val root = requireNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(content))
+            PsiTestUtil.addContentRoot(module, root)
+            NativeLanguageDriver(project)
+        } else null
+        val driver = if (language == null) NativeDebugDriver(project) else null
         val socket = Socket()
         val worker = CompletableFuture.runAsync {
             val address = System.getenv("EDITORIUM_BRIDGE").split(':')
@@ -31,7 +39,7 @@ class NativeDriverTest : HeavyPlatformTestCase() {
             }
             send(mapOf("token" to System.getenv("EDITORIUM_TOKEN"), "protocol" to 1, "editor" to "jetbrains",
                 "version" to ApplicationInfo.getInstance().build.asString(), "operations" to
-                    listOf("open", "configure", "discover", "select", "breakpoint", "launch", "locals", "stop", "shutdown")))
+                    (language?.operations ?: listOf("open", "configure", "discover", "select", "breakpoint", "launch", "locals", "stop", "shutdown"))))
             while (true) {
                 val line = input.readLine() ?: error("Runner disconnected before shutdown")
                 check(line.length < 65536) { "Driver request too large" }
@@ -40,7 +48,7 @@ class NativeDriverTest : HeavyPlatformTestCase() {
                 val id = request["id"].asLong
                 try {
                     val params = request["params"]?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
-                    val result = driver.dispatch(method, params) { event, session, data ->
+                    val result = language?.dispatch(method, params) ?: requireNotNull(driver).dispatch(method, params) { event, session, data ->
                         send(mapOf("event" to event, "session" to session, "data" to data))
                     }
                     send(mapOf("id" to id, "result" to result))
@@ -59,7 +67,8 @@ class NativeDriverTest : HeavyPlatformTestCase() {
             worker.get()
         } finally {
             socket.close()
-            driver.close()
+            driver?.close()
+            language?.close()
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         }
     }

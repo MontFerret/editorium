@@ -1,0 +1,2 @@
+LET value=1
+RETURN {value:value}

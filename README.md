@@ -47,11 +47,11 @@ integration's outputs; unscoped `make clean` additionally removes `.dist/` and
 the synchronized `shared/proto/ferretd/` cache. Neither form removes
 `node_modules` or committed generated clients.
 
-Run the shared Wire debugger case with `make test SUITE=conformance`. To select
-an editor or a case domain, use `make test vscode SUITE=conformance` or
-`make test jetbrains SUITE=conformance CASE=debugger`. Each selected editor
-gets a fresh workspace, Wire host, and test profile. Results and failure logs
-are written under `.dist/conformance/`. [Conformance testing](docs/architecture/conformance-testing.md)
+Run all shared cases with `make test SUITE=conformance`. Use `CASE=language`
+for editing and language intelligence or `CASE=debugger` for Wire debugging.
+Select one editor with, for example, `make test jetbrains SUITE=conformance CASE=language`.
+Each case runs in a fresh workspace and editor host. Evidence is written under
+`.dist/conformance/`. [Conformance testing](docs/architecture/conformance-testing.md)
 
 Go 1.26 implements the repository tooling. Node.js 22 or newer and npm provide
 the VS Code dependency and native-tool layer. Install that layer explicitly
