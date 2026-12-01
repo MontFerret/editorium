@@ -100,6 +100,13 @@ jobs:
           JETBRAINS_RELEASE_COMMIT: ${{ inputs.commit }}
         run: go -C tools/editorium run . release-ci github-require-absent --tag "$GITHUB_REF_NAME"
 
+      - name: Test conformance runner
+        run: go -C tools/editorium test -count=1 ./internal/conformance
+
+      - name: Repeat Windows cleanup regressions
+        if: runner.os == 'Windows'
+        run: go -C tools/editorium test -count=20 -run '^TestWindowsCleanup' ./internal/conformance
+
       - name: Test plugin and pinned daemon
         env:
           FERRET_TEST_PASSIVE_HOST_LOSS: ${{ inputs.strict-qualification && '1' || '0' }}

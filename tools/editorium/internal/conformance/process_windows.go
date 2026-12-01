@@ -76,18 +76,39 @@ func (t *processTree) start(cmd *exec.Cmd) (err error) {
 	return fmt.Errorf("find initial thread for %d: %w", pid, err)
 }
 func (t *processTree) kill() error { return windows.TerminateJobObject(t.job, 1) }
-func (t *processTree) close(_ time.Time, _ func() ([]int, error)) (err error) {
-	defer func() { err = errors.Join(err, windows.CloseHandle(t.job)) }()
+
+func (t *processTree) activeProcesses() (uint32, error) {
 	// JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, including the four 100-ns time counters.
 	var accounting struct {
 		Times                                 [4]int64
 		PageFaults, Total, Active, Terminated uint32
 	}
-	if err = windows.QueryInformationJobObject(t.job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil); err != nil {
-		return err
+	if err := windows.QueryInformationJobObject(t.job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil); err != nil {
+		return 0, fmt.Errorf("query owned processes: %w", err)
 	}
-	if accounting.Active != 0 {
-		return fmt.Errorf("%d owned processes survived shutdown", accounting.Active)
+	return accounting.Active, nil
+}
+
+func (t *processTree) close(deadline time.Time, _ func() ([]int, error)) (err error) {
+	defer func() { err = errors.Join(err, windows.CloseHandle(t.job)) }()
+	var problems error
+	var forceDeadline time.Time
+	for {
+		active, queryErr := t.activeProcesses()
+		if queryErr != nil || active == 0 {
+			return errors.Join(problems, queryErr)
+		}
+		now := time.Now()
+		if !forceDeadline.IsZero() && !now.Before(forceDeadline) {
+			return errors.Join(problems, fmt.Errorf("%d owned processes still present after forced cleanup", active))
+		}
+		if forceDeadline.IsZero() && !now.Before(deadline) {
+			forceDeadline = now.Add(5 * time.Second)
+			problems = fmt.Errorf("forced cleanup of %d surviving owned processes", active)
+			if killErr := t.kill(); killErr != nil {
+				problems = errors.Join(problems, fmt.Errorf("terminate owned processes: %w", killErr))
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
-	return nil
 }
