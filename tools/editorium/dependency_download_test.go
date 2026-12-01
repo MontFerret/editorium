@@ -23,6 +23,7 @@ func TestDownloadDependencyRetriesOnlyTransientHTTPFailures(t *testing.T) {
 		{"exhausted", []int{429, 500, 503}, "HTTP Service Unavailable"},
 		{"not found", []int{404}, "HTTP Not Found"},
 		{"not authorized", []int{403}, "HTTP Forbidden"},
+		{"unrecognized 618", []int{618}, "HTTP"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -60,6 +61,37 @@ func TestDownloadDependencyRetriesOnlyTransientHTTPFailures(t *testing.T) {
 				t.Fatalf("download = %q, %v", contents, err)
 			}
 		})
+	}
+}
+
+func TestDownloadDependencyRefreshesExpiredGitHubReleaseRedirect(t *testing.T) {
+	attempts := 0
+	client := doerFunc(func(request *http.Request) (*http.Response, error) {
+		attempts++
+		switch attempts {
+		case 1:
+			response := testResponse(618, []byte("<title>618 jwt:expired</title>"))
+			response.Request, _ = http.NewRequest(http.MethodGet, "https://release-assets.githubusercontent.com/asset", nil)
+			return response, nil
+		case 2:
+			if request.URL.Query().Get("editorium_retry") == "" || request.Header.Get("Cache-Control") != "no-cache" {
+				t.Fatal("retry reused the original redirect request")
+			}
+			return testResponse(200, []byte("downloaded")), nil
+		default:
+			t.Fatalf("unexpected attempt %d", attempts)
+			return nil, nil
+		}
+	})
+	err := downloadDependency(t.Context(), client, "https://github.com/owner/repository/releases/download/v1.0.0/file", func(body io.Reader) error {
+		contents, err := io.ReadAll(body)
+		if string(contents) != "downloaded" {
+			t.Fatalf("retried download = %q", contents)
+		}
+		return err
+	})
+	if err != nil || attempts != 2 {
+		t.Fatalf("download error = %v, attempts = %d", err, attempts)
 	}
 }
 

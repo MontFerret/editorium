@@ -72,9 +72,15 @@ entries accounted for about 6.87 GB.
 | [JetBrains, 46560109456](https://github.com/MontFerret/editorium/actions/runs/46560109456) | Gradle 0/4 | 13m 49s |
 | [VS Code, 46560109450](https://github.com/MontFerret/editorium/actions/runs/46560109450) | npm 1/4 across the editor jobs and Linux x64 package | 11m 01s |
 
-The local macOS arm64 staging check downloaded a 135,066,330-byte Microsoft
-archive. It took 3.95s to download, verify, and extract it and 1.09s to verify
-and re-extract the cached download. This sample measures local staging.
+Local macOS arm64 checks illustrate reuse before the trusted GitHub caches
+are seeded. These measurements exclude GitHub cache transfer time.
+
+| Local check | Inputs | Cold | Warm |
+| --- | --- | ---: | ---: |
+| VS Code archive staging | 135,066,330 bytes | 3.95s | 1.09s |
+| npm install with audit | 132 MiB of download data | 49.94s | 4.36s |
+| Go module prefetch | 23 MiB of download data | 6.44s | 2.13s with the proxy disabled |
+| Clean Gradle compile | 1.72 GB with Zstandard compression | — | 2m 19s offline from the restored module snapshot |
 
 Record the first cold and warm runs under the new keys and their revision,
 runner, acquisition and qualification step durations, and total elapsed time.
