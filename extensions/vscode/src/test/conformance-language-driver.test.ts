@@ -54,7 +54,8 @@ suite('Conformance language document paths', () => {
     } finally {
       if (previousWorkspace === undefined) delete process.env.EDITORIUM_WORKSPACE;
       else process.env.EDITORIUM_WORKSPACE = previousWorkspace;
-      await rm(root, { recursive: true, force: true });
+      // Windows editor watchers can release directory handles after tabs close.
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
