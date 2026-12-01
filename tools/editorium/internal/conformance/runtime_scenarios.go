@@ -134,13 +134,6 @@ func runtimeNamed(s *runtimeSession) error {
 	return s.err
 }
 
-func (s *runtimeSession) runAndDebug(name, marker string, app *runtimeApplication) {
-	s.runOn("identity", name, fmt.Sprintf("%q", marker), nil, app)
-	debug := s.pause(name, app)
-	s.locals(debug, marker)
-	s.stopDebug(debug, app)
-}
-
 func runtimeTransition(s *runtimeSession, samePath bool) error {
 	a := s.application("A")
 	b := s.application("B")
@@ -249,13 +242,6 @@ func runtimeUnavailable(s *runtimeSession) error {
 	s.runAndDebug(wireRuntime, "A", a)
 	s.preserved(daemon)
 	return s.err
-}
-
-func (s *runtimeSession) checkOfflineLaunches(description string) {
-	run := s.rejectedRun("identity", "unavailable")
-	s.require(run.Runtime == offlineRuntime && run.Provider == "wire", "Run failure had wrong runtime binding: %+v", run)
-	debug := s.rejectedDebug(description, -1, "unavailable")
-	s.require(diagnosticMatches(debug.Diagnostic, "offline"), "Debug failure lacked offline runtime name: %+v", debug)
 }
 
 func runtimeReconnect(s *runtimeSession) error {

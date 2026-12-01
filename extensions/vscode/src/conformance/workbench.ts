@@ -76,15 +76,19 @@ export class Workbench {
   }
 
   async reloadRuntimes() {
-    const before = this.page.locator('.notifications-toasts .notification-list-item-message');
-    const busy = before.filter({ hasText: 'Wait for Ferret Run and Debug launches to finish before reloading runtimes.' });
     await vscode.commands.executeCommand('ferret.reloadRuntimes');
-    // The notification is sent asynchronously by the registered command.
     const catalog = await this.runtimeCatalog();
     if (!catalog.default && /reload runtimes/i.test(catalog.diagnostic ?? '') &&
       !/invalid runtime configuration/i.test(catalog.diagnostic ?? '')) {
-      await busy.waitFor();
-      return { outcome: 'blocked', diagnostic: await busy.innerText(), catalog };
+      // Older launch errors can fill the visible toasts. The notification center retains the Reload result.
+      await vscode.commands.executeCommand('notifications.showList');
+      try {
+        const busy = this.page.locator('.notifications-center .notification-list-item-message')
+          .filter({ hasText: 'Wait for Ferret Run and Debug launches to finish before reloading runtimes.' });
+        return { outcome: 'blocked', diagnostic: await busy.innerText(), catalog };
+      } finally {
+        await vscode.commands.executeCommand('notifications.hideList');
+      }
     }
     return { outcome: catalog.default ? 'ready' : 'failed', diagnostic: catalog.diagnostic, catalog };
   }

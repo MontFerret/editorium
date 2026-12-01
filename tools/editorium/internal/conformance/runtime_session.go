@@ -42,8 +42,11 @@ func (s *runtimeSession) writeConfig(path, defaultName string, endpoints map[str
 		return
 	}
 	type definition struct {
-		Name, Provider, Endpoint, ConnectTimeout string
-		Insecure                                 bool
+		Name           string `json:"name"`
+		Provider       string `json:"provider"`
+		Endpoint       string `json:"endpoint"`
+		ConnectTimeout string `json:"connectTimeout"`
+		Insecure       bool   `json:"insecure"`
 	}
 	definitions := make([]definition, 0, len(endpoints))
 	for _, name := range slices.Sorted(maps.Keys(endpoints)) {
@@ -331,6 +334,20 @@ func (s *runtimeSession) rejectedDebug(id string, active int, diagnostics ...str
 		s.noLiveChildren("dap")
 	}
 	return action
+}
+
+func (s *runtimeSession) runAndDebug(name, marker string, app *runtimeApplication) {
+	s.runOn("identity", name, fmt.Sprintf("%q", marker), nil, app)
+	debug := s.pause(name, app)
+	s.locals(debug, marker)
+	s.stopDebug(debug, app)
+}
+
+func (s *runtimeSession) checkOfflineLaunches(description string) {
+	run := s.rejectedRun("identity", "unavailable")
+	s.require(run.Runtime == offlineRuntime && run.Provider == "wire", "Run failure had wrong runtime binding: %+v", run)
+	debug := s.rejectedDebug(description, -1, "unavailable")
+	s.require(diagnosticMatches(debug.Diagnostic, "offline"), "Debug failure lacked offline runtime name: %+v", debug)
 }
 
 func (s *runtimeSession) loseApplication(app *runtimeApplication) {
