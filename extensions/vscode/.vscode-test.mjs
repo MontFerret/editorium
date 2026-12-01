@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vscodeDistributions from './test/vscode-distributions.json' with { type: 'json' };
 
 const conformanceWorkspace = process.env.EDITORIUM_WORKSPACE;
 const profileRoot = conformanceWorkspace
@@ -11,7 +12,10 @@ const profileRoot = conformanceWorkspace
 const testWorkspace = fileURLToPath(
   new URL('./test/fixtures/multi-root.code-workspace', import.meta.url),
 );
-const vscodeVersion = '1.95.0';
+const vscodeExecutable = process.env.EDITORIUM_VSCODE_TEST_EXECUTABLE;
+const vscodeInstallation = vscodeExecutable
+  ? { useInstallation: { fromPath: vscodeExecutable } }
+  : { version: vscodeDistributions.version };
 
 if (!conformanceWorkspace) {
   process.on('exit', () => rmSync(profileRoot, { recursive: true, force: true }));
@@ -28,7 +32,7 @@ export default defineConfig([
   ...(process.env.EDITORIUM_WORKSPACE ? [{
     label: 'conformance',
     files: 'out/conformance/**/*.test.js',
-    version: vscodeVersion,
+    ...vscodeInstallation,
     env: { FERRET_TEST_USER_DATA: join(profileRoot, 'user-data') },
     launchArgs: [...launchArgs.slice(0, -1), '--remote-debugging-port=0', process.env.EDITORIUM_WORKSPACE],
     mocha: { ui: 'tdd', timeout: 180_000 },
@@ -36,7 +40,7 @@ export default defineConfig([
   {
     label: 'unit',
     files: 'out/test/**/*.test.js',
-    version: vscodeVersion,
+    ...vscodeInstallation,
     launchArgs,
     mocha: {
       ui: 'tdd',
@@ -47,7 +51,7 @@ export default defineConfig([
     label: 'integration',
     env: { FERRET_TEST_USER_DATA: join(profileRoot, 'user-data') },
     files: 'out/integration/**/*.test.js',
-    version: vscodeVersion,
+    ...vscodeInstallation,
     launchArgs: [...launchArgs, '--remote-debugging-port=0'],
     mocha: {
       ui: 'tdd',

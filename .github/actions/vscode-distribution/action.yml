@@ -1,0 +1,28 @@
+name: Stage a verified VS Code distribution
+description: Restore or download a VS Code archive and verify its digest before staging it.
+inputs:
+  version:
+    description: Use the pinned test version or resolve current stable
+    required: true
+outputs:
+  executable:
+    description: Path to the freshly extracted VS Code executable
+    value: ${{ steps.stage.outputs.executable }}
+runs:
+  using: composite
+  steps:
+    - id: select
+      shell: bash
+      env:
+        VSCODE_DISTRIBUTION_VERSION: ${{ inputs.version }}
+      run: go -C tools/editorium run . ci-vscode-distribution "$VSCODE_DISTRIBUTION_VERSION" "$RUNNER_TEMP/editorium-vscode" >> "$GITHUB_OUTPUT"
+
+    - uses: ./.github/actions/dependency-cache
+      with:
+        key: editorium-vscode-archive-v1-${{ steps.select.outputs.key }}
+        path: ${{ steps.select.outputs.archive }}
+        write: 'true'
+
+    - id: stage
+      shell: bash
+      run: go -C tools/editorium run . ci-vscode-distribution stage "$RUNNER_TEMP/editorium-vscode" >> "$GITHUB_OUTPUT"

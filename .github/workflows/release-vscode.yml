@@ -46,7 +46,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: tools/editorium/go.mod
-          cache-dependency-path: tools/editorium/go.sum
+          cache: false
 
       - name: Validate release tag
         if: github.event_name == 'push'
@@ -80,7 +80,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: tools/editorium/go.mod
-          cache-dependency-path: tools/editorium/go.sum
+          cache: false
 
       - name: Download validated VSIX artifacts
         uses: actions/download-artifact@v4
@@ -173,14 +173,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: extensions/vscode/package-lock.json
 
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
           go-version-file: tools/editorium/go.mod
-          cache-dependency-path: tools/editorium/go.sum
+          cache: false
 
       - name: Download validated VSIX artifacts
         if: github.event_name == 'push'
@@ -204,7 +202,7 @@ jobs:
 
       - name: Install publishing tool
         working-directory: extensions/vscode
-        run: npm ci
+        run: npm ci --fetch-retries=2 --fetch-retry-mintimeout=1000 --fetch-retry-maxtimeout=10000 --fetch-timeout=120000
 
       - name: Publish VSIXs with Marketplace Trusted Publishing
         env:

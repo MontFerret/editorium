@@ -1,0 +1,37 @@
+name: Restore dependency cache
+description: Restore an exact cache key and allow successful trusted validation jobs to populate misses.
+inputs:
+  key:
+    description: Exact versioned dependency key
+    required: true
+  path:
+    description: Paths to cache
+    required: true
+  write:
+    description: Whether this job is the designated writer
+    default: 'false'
+  cross-os:
+    description: Whether the archive may be shared across operating systems
+    default: 'false'
+outputs:
+  hit:
+    description: Whether the exact key was restored
+    value: ${{ steps.trusted.outputs.cache-hit || steps.read-only.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: trusted
+      if: inputs.write == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      uses: actions/cache@v5
+      with:
+        key: ${{ inputs.key }}
+        path: ${{ inputs.path }}
+        enableCrossOsArchive: ${{ inputs.cross-os }}
+
+    - id: read-only
+      if: steps.trusted.outcome == 'skipped'
+      uses: actions/cache/restore@v5
+      with:
+        key: ${{ inputs.key }}
+        path: ${{ inputs.path }}
+        enableCrossOsArchive: ${{ inputs.cross-os }}

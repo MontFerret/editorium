@@ -225,11 +225,13 @@ func acquireFerretd(ctx context.Context, root string, target ferretdTarget, clie
 
 	checksums, err := parseChecksums(string(checksumContents))
 	if err != nil {
+		_ = os.Remove(checksumPath)
 		return acquiredFerretd{}, err
 	}
 
 	expected, ok := checksums[target.Artifact]
 	if !ok {
+		_ = os.Remove(checksumPath)
 		return acquiredFerretd{}, fmt.Errorf("%s does not contain %s for %s", checksumAsset, target.Artifact, target.ID)
 	}
 
@@ -258,6 +260,7 @@ func acquireFerretd(ctx context.Context, root string, target ferretdTarget, clie
 
 	contents, err := extractBinary(archivePath, target)
 	if err != nil {
+		_ = os.Remove(archivePath)
 		return acquiredFerretd{}, err
 	}
 
@@ -272,51 +275,6 @@ func acquireFerretd(ctx context.Context, root string, target ferretdTarget, clie
 	}
 
 	return acquiredFerretd{ArchivePath: archivePath, BinaryPath: binaryPath, Digest: actual, Version: version}, nil
-}
-
-func downloadFile(ctx context.Context, client httpDoer, url, destination string) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-
-	response, err := client.Do(request)
-	if err != nil {
-		return fmt.Errorf("cannot download %s: %w", url, err)
-	}
-
-	defer response.Body.Close()
-
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return fmt.Errorf("cannot download %s: HTTP %s", url, response.Status)
-	}
-
-	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
-		return err
-	}
-
-	temporary, err := os.CreateTemp(filepath.Dir(destination), filepath.Base(destination)+".partial-")
-	if err != nil {
-		return err
-	}
-
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
-
-	if _, err := io.Copy(temporary, response.Body); err != nil {
-		temporary.Close()
-		return fmt.Errorf("cannot download %s: %w", url, err)
-	}
-
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-
-	if err := replaceFile(temporaryPath, destination); err != nil {
-		return err
-	}
-
-	return nil
 }
 
 func extractBinary(path string, target ferretdTarget) ([]byte, error) {
