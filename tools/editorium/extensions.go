@@ -52,6 +52,10 @@ func runExtensions(ctx context.Context, root, operation string, names []string) 
 		return err
 	}
 
+	if operation == "test" && (os.Getenv("SUITE") != "" || os.Getenv("CASE") != "") {
+		return runConformanceSuite(ctx, root, names)
+	}
+
 	for _, name := range names {
 		fmt.Printf("Running %s for extension %q\n", operation, name)
 		switch name {

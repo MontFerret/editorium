@@ -1,21 +1,17 @@
 import * as assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import type { DebugObserver } from './debug-observer';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { chromium, type Page } from 'playwright-core';
+import type { Page } from 'playwright-core';
+import { connectWorkbench } from './workbench-window';
 import type { HeldVariableReply } from './held-variable-reply';
 
 async function withWorkbench(check: (window: Page) => Promise<void>): Promise<void> {
   const data = process.env.FERRET_TEST_USER_DATA;
   assert.ok(data, 'Expected the isolated VS Code test profile');
-  const port = (await readFile(join(data, 'DevToolsActivePort'), 'utf8')).split('\n')[0];
-  const renderer = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 10_000 });
+  const { browser, page } = await connectWorkbench(data);
   try {
-    const window = renderer.contexts().flatMap(context => context.pages()).find(page => page.url().includes('workbench'));
-    assert.ok(window, 'Expected the VS Code workbench');
-    await check(window);
-  } finally { await renderer.close(); }
+    await check(page);
+  } finally { await browser.close(); }
 }
 
 function twistie(window: Page, pane: 'watch' | 'variables', name: string) {

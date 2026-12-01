@@ -1,0 +1,332 @@
+# Editorium conformance testing
+
+The opt-in conformance suite runs one Go case, `debugger.wire.breakpoint-inspection`, against the production VS Code and JetBrains integrations. The runner, FQL fixture, and assertions are shared. The native drivers exercise each editor’s own runtime picker, debugger, and Locals presentation.
+
+The original audit and 44-contract inventory describe commit `66f68f1` with `ferretd 1.0.0-alpha.15`. The first milestone below records the implemented case. The wider API, coverage matrix, multi-OS CI and release gates are future work.
+
+## Running the shared case
+
+```sh
+make test vscode SUITE=conformance CASE=debugger.wire.breakpoint-inspection
+make test jetbrains SUITE=conformance CASE=debugger
+make test SUITE=conformance
+```
+
+The Go catalog accepts a complete case ID or a complete dot-delimited domain prefix. An unknown suite or empty match fails. Each selected editor gets its own Go subtest, even after a sibling fails. The normal test and release commands continue to run their native suites.
+
+Each attempt writes `result.json`, editor output, a correlated bridge trace, Wire events, and available native logs under `.dist/conformance/<editor>-<attempt>/`. The record includes the case and inventory IDs, host OS/architecture, observed editor build, repository revision, daemon pin, elapsed time, outcome, failure phase, and cleanup results. A driver failure, absent required operation, or failed cleanup fails the subtest. The Go test prints its evidence directory even on failure. [Runner](../../tools/editorium/internal/conformance) · [Shared fixture](../../fixtures/conformance) · [Native host selection](../../tools/editorium/conformance_live_test.go)
+
+## Existing test environments
+
+| Environment | Entry, observation, and teardown |
+| --- | --- |
+| Repository tooling | Unscoped `make test` runs the Go tooling tests and then the integrations. Selecting an editor dispatches only its tests. The catalog is a validated name list with centralized dispatch to editor-specific functions. Both test adapters sync the pinned schemas and check generated clients. VS Code stages its target daemon and builds a temporary Wire host. JetBrains acquires the host-platform daemon, then invokes separate Gradle tasks. [Makefile][make] · [Catalog][catalog] · [VS Code adapter][v-adapter] · [JetBrains adapter][j-adapter] |
+| VS Code extension host | The test CLI launches VS Code 1.95 with disposable user-data and extensions directories and a two-folder workspace. Even the Mocha `unit` label runs inside an extension host. Some cases open real documents, others construct a component with fakes. The integration label supplies the pinned binary and a real Wire host. Wire tests restore settings, remove breakpoints, stop sessions, await child closure, close tabs, and delete temporary trees. Mocha has 20/60-second unit/integration defaults. Individual event waits have shorter deadlines and include observation history. [CLI profiles][v-cli] · [Workspace][v-workspace] · [Wire suite][v-wire] · [Debug observer][v-observer] |
+| VS Code workbench | Tests use the registered commands, document APIs, breakpoints, and debug-session events. A tracker records traffic actually exchanged with the editor. The Variables and Watch tests attach Playwright to the isolated Electron renderer, click tree nodes, and inspect rows or the resulting editor-issued page requests. A held reply lets a step overtake a pending expansion. A child-process observer tracks actual close separately from the editor termination event. [Workbench trees][v-view] · [Reply gate][v-gate] · [Process observer][v-process] |
+| JetBrains unit and platform | Gradle `test` excludes the real-daemon category. JUnit, light platform fixtures, and heavy project fixtures cover pure Kotlin, registered extension points, settings controls, XDebugger models, and Swing trees. A real component may still use a fake daemon or a controlled LSP4J peer. Tests pump the IDE event queue, await callbacks, and dispose services and UI resources under a project or test disposable. [Gradle tasks][j-gradle] · [Runtime picker][j-picker] · [Inspection tree][j-tree] |
+| JetBrains real processes | `ferretdIntegrationTest` builds the fixture, checks the API/Core/Wire modules linked into host and daemon, and runs the live category without reusing cached test results. Some tests construct the production execution client or DAP session directly. Others launch the registered ProgramRunner, find the XDebugSession by its process handler, and read the selected frame, XValue callbacks, or attached console. Native tests can replace project services to supply the pinned executable or capture a Process. Bounded waits dispatch IDE events. Teardown cancels scopes, stops owned children, removes breakpoints and run content, and drains callbacks. [Execution harness][j-real-run] · [DAP harness][j-real-dap] · [Native launcher][j-launch] · [Hosted inspection][j-hosted-debug] |
+| Installed distributions | The VSIX harness installs into a clean stable VS Code profile, clears the binary override, opens invalid FQL, and waits for diagnostics. The distribution workflow runs this on Linux x64. JetBrains CI checks the universal ZIP, libraries, six daemon payloads, and the current-host executable. Its installed-IDE smoke has a separate procedure and dated evidence. Plugin Verifier checks compatibility. [Installed harness][v-installed-script] · [Installed test][v-installed] · [JetBrains package validator][j-package] · [Packaged IDE procedure][j-smoke] |
+
+**Qualification today.** Both validation workflows run their full editor suite on Ubuntu 24.04, macOS 26, and Windows 2025 with fail-fast disabled. VS Code uses Xvfb on Linux and packages six target-specific VSIX files. JetBrains builds and checks one universal ZIP on Linux and retains test reports on failure. Local release qualification runs the editor tests and package checks. Tagged builds reuse the corresponding validation workflow. JetBrains strict qualification enables passive suspended-host-loss testing before signing. Recovery uses previously published assets. [Local qualification][release] · [VS Code validation][v-ci] · [JetBrains validation][j-ci] · [VS Code release][v-release] · [JetBrains release][j-release]
+
+**Evidence of execution.** On November 30, 2026, on macOS arm64, the Go catalog selection test passed. After `npm run compile`, the VS Code 1.95 integration runner passed two individual `--grep` selections, “uses F5, the picker and explicit overrides” and “opens virtual groups and follows unknown continuations,” with `--forbid-pending --fail-zero`. Gradle's `ferretdIntegrationTest --tests '*FerretNativeInspectionIntegrationTest.testHostedNativeDebugInspectsStepsAndReleasesApplication'` passed against the pinned executable. JUnit reported one test and zero failures, errors, or skips. Gradle needed to resolve a missing dependency after an offline attempt. IntelliJ logged a disposed-project exception during teardown. [Catalog test][catalog-test] · [F5 case][v-f5] · [Virtual groups case][v-groups] · [Native inspection case][j-hosted-debug]
+
+The November 28 record reports 217 VS Code unit and 45 integration cases, a daemon transport smoke, and 242 JetBrains unit/platform and 51 real-process cases. It also records installed VSIX and GoLand ZIP inspection on macOS arm64. Those are historical results for the cited build. The November 30 checks sampled development hosts. A fresh installed-editor run and fresh Linux/Windows results were outside that sample. [Validation record][record]
+
+## Behavioral coverage inventory
+
+The IDs below are proposed stable contracts. Each linked test points to the action or assertion relevant to that row. **Editor** means the test drives an editor API, command, or UI with the production behavior relevant to that assertion. **Platform** uses a real platform object with controlled dependencies. **Component** calls production adapter/client code below the normal editor entry point, sometimes against real processes. **Protocol** issues an explicit protocol request. **Unit** uses isolated logic or fakes. **Installed** runs the installed artifact. **Docs** identifies a documented expectation where the audit found no comparable automated action. A source reference establishes implemented coverage. Dated results above establish what ran.
+
+### Language
+
+| Contract and expected observation | VS Code evidence | JetBrains evidence | Shared testing decision |
+| --- | --- | --- | --- |
+| `language.file-recognition` — opening a saved .fql file identifies Ferret | Editor [document and activation][v-recognition] | Platform [registered file type and actual file][j-recognition] | Share recognition. Keep activation and registration details native. |
+| `language.highlighting` — a fixture exposes meaningful token distinctions | Unit [TextMate scopes][v-grammar], Editor [nonempty semantic tokens][v-caps] | Docs [language support][j-language], no matching token or rendered-color assertion located | Treat token classification as optional until there is a common observation. Keep grammar scopes and theme colors editor-specific. |
+| `language.diagnostics` — an error is associated with the invalid document and span | Editor [diagnostic event][v-diag], Installed [invalid file][v-installed] | Platform [descriptor selected][j-lsp-provider], Docs [native diagnostics][j-language] | Share. Existing VS Code cases establish presence. Add expected severity/range and clearing after correction. |
+| `language.completion` — the declared local appears at the cursor | Editor [completion includes value][v-caps] | Docs [native completion][j-language] | Share the returned label at a fixture position. JetBrains needs a native completion case. |
+| `language.hover` — hovering the target produces information about that symbol | Editor [nonempty hover][v-caps] | Docs [native hover][j-language] | Share meaningful content. VS Code currently checks presence. |
+| `language.definition` — navigation reaches the declaration in the source | Editor [definition provider][v-caps] | Docs [same-document navigation][j-language] | Share a document and target range. Existing VS Code assertion checks a result exists. |
+| `language.signature` — a call site shows the declared function signature | Editor [signature help for add(left, right)][v-caps] | No corresponding native test located | Optional candidate. Compare the signature at the same call site where the editor presents it. |
+| `language.document-symbols` — an outline includes a declaration from the open file | Editor [nonempty document symbols][v-caps] | No corresponding native test located | Optional candidate. Add a fixture symbol and check its name and location. |
+| `language.format` — formatting uses the dirty buffer and preserves its edits | Editor [dirty document and format on save][v-format] | Platform [formatter routing][j-lsp-format] | Share resulting buffer text and saved bytes. Keep format-on-save settings native. |
+| `language.document-sync` — the next language action sees the latest unsaved revision | Editor [two unsaved replacements][v-format] | Platform [file eligibility][j-lsp-provider], Docs [LSP integration][j-language] | Supplement both with an edit/correct/diagnostics sequence. Saving source before Run establishes a different contract. |
+| `language.lifecycle` — analysis becomes available after opening an eligible file and recovers after restart | Unit [restart serialization][v-lsp-restart], Editor [explicit restart then diagnostics][v-diag] | Platform [starter receives a descriptor][j-lsp-provider] and [startup error][j-lsp-binary] | Share recovery of useful analysis. Forced process loss and project-close cleanup need native evidence. |
+
+### Execution
+
+| Contract and expected observation | VS Code evidence | JetBrains evidence | Shared testing decision |
+| --- | --- | --- | --- |
+| `execution.local` — Run shows the result of the saved local query | Editor [Run and output on local][v-directory] | Editor [explicit local Run][j-hosted-run] | Share result and terminal outcome. |
+| `execution.wire` — a function supplied by the external application executes | Editor [hosted Run and surviving bindings][v-survivors] | Editor [hosted Run console][j-hosted-run] | Share, with fixture evidence for the owning connection. |
+| `execution.bindings` — JSON parameters retain names and value types | Component [resource settings and literal toJSON][v-bind] | Editor [typed object in console][j-hosted-run], Component [all parameter types][j-bind] | Share nested values, null, false, and numeric/string distinction through Run. |
+| `execution.working-directory` — source resolves in the compilation workspace and file reads use the runtime root | Editor [two workspace roots, local and Wire overrides][v-directory] | Component [application and override markers][j-directory] | Share separate marker contents, blank override, and verbatim Wire input. Keep host-specific path rejection native. |
+| `execution.result` — output and completion distinguish JSON null, absent output, and a typed value | Component [real execution and captured feedback][v-errors], Unit [empty output][v-empty] | Editor [console JSON][j-hosted-run], Unit [empty and literal null][j-empty] | Share observed content, presence, and outcome. Preserve raw output alongside parsed JSON. |
+| `execution.compile-failure` — invalid source yields a compilation error with a source location | Component [rejected compile and feedback][v-errors] | Component [syntax and workspace errors][j-errors] | Supplement with native Run and its user-visible diagnostic on both editors. |
+| `execution.runtime-failure` — a valid program that fails reports a failed Run and diagnostic | Component [missing bindings and ranges][v-errors] | Component [runtime and missing-parameter errors][j-errors] | Share failure and source identity. Keep console styling and error widgets native. |
+| `execution.cancel` — stopping an admitted Run ends its work and releases its binding | Editor [Stop while compile is held][v-stop-run] | Component [cancel blocked Run and release][j-stop-run] | Share with a fixture barrier. Cover Stop during startup separately from Stop after execution begins. |
+| `execution.isolation` — stopping one admitted operation leaves its sibling usable | Editor [concurrent Run and Debug][v-survivors] | Component [independent Run and Debug][j-stop-run], Editor [independent XDebugger sessions][j-sessions] | Share sibling progress and cleanup. Same-file admission has different evidence below. |
+
+### Runtime management
+
+| Contract and expected observation | VS Code evidence | JetBrains evidence | Shared testing decision |
+| --- | --- | --- | --- |
+| `runtime.configure` — applying a configuration makes it available to the next eligible discovery or launch | Editor [setting and Reload in suite setup][v-wire] | Platform [Apply and reset][j-settings], Component [first use][j-first-use] | Share setting application. Native suites own persistence scope and controls. |
+| `runtime.discover` — the editor shows the configured name, provider, and default | Unit [picker entries][v-picker], Editor [ordinal picker actions][v-f5] | Platform [live picker model with fake discovery][j-picker], Component [offline catalog][j-offline] | First milestone. Observe the named entry in a real catalog and distinguish it from an unresolved saved selection. |
+| `runtime.select-default` — default follows the configured runtime, including Wire | Editor [F5 and empty override][v-f5] | Editor [default hosted Debug][j-hosted-debug] and [Run][j-hosted-run] | Share through both launch modes. |
+| `runtime.select-named` — an exact selector chooses that runtime under a different default | Editor [picked local and explicit overrides][v-f5] | Editor [explicit App with local default][j-hosted-run] | Share exact identity and a provider-specific outcome. |
+| `runtime.config-change` — a saved change preserves admitted work and requires Reload for new work | Editor [file transitions during suspension][v-config-change] | Editor [suspended session with service-level Apply][j-apply], Component [fingerprint during startup][j-fingerprint] | Share visible stale state and survival. Keep fingerprint race injection native. |
+| `runtime.reload` — an explicit reload adopts the replacement once active work releases ownership | Editor [Reload around overlapping launches][v-survivors] | Platform [disabled Reload while busy][j-settings], Component [reread after Reload][j-offline] | Share using a changed runtime and evidence of the newly adopted configuration. |
+| `runtime.retry` — discovery can retry on the live replacement generation | Unit [retry preserves live daemon][v-retry] | Component with fakes [retry on same daemon][j-retry] | Share only when a discovery fault can be injected without substituting the discovery operation. |
+| `runtime.unavailable` — an offline runtime can be listed and explicitly selecting it fails without a local result | Component [offline default for Run and Debug][v-offline] | Component [offline selection and explicit local][j-offline-run] | Supplement with a real catalog and native launch error. Listing alone says nothing about reachability. |
+| `runtime.reconnect` — a lost application fails its work and an explicit launch reaches a replacement | Editor [loss, Reload, new Run and Debug][v-loss] | Component [replacement and no replay][j-reconnect] | Share failure, deliberate recovery, and absence of replay on the replacement. |
+
+### Debugging and inspection
+
+| Contract and expected observation | VS Code evidence | JetBrains evidence | Shared testing decision |
+| --- | --- | --- | --- |
+| `debugger.lifecycle` — launch starts an independent adapter and Stop releases it | Editor [registered adapter][v-launch] and [child close][v-survivors] | Editor [native runner and captured process][j-hosted-debug], Component [Stop while suspended][j-stop-debug] | First milestone uses explicit Stop while suspended and a positive process-exit observation. |
+| `debugger.breakpoint` — an editor breakpoint binds and execution stops at the resolved location | Editor [breakpoint, tracked verification and stop][v-f5] | Editor [native breakpoint relocation][j-nav] and [stop reason][j-bp] | Share the verified binding and confirmed stop as distinct facts. Keep gutter icons native. |
+| `debugger.frames` — a stopped frame identifies the correct local source and position | Protocol [stackTrace after F5][v-f5] | Editor [current position and frame][j-hosted-debug], Platform [UTF-16 positions][j-position] | Share frame identity, navigation, and Unicode positions. Require an editor-observed frame. |
+| `debugger.locals` — the selected frame exposes the expected local value | Protocol [explicit scopes and variables][v-f5], Editor [Variables pane][v-page] | Editor [Locals via XValue callbacks][j-hosted-debug] | First milestone reads a scalar from Locals. Preserve supplied display and type where observable. |
+| `debugger.parameters` — parameters are inspectable with their bound values | Protocol [Parameters scope][v-f5] | Component [canonical parameter names][j-parameters] | Add native parameter observations on both editors. Keep displayed names, including any prefix. |
+| `debugger.evaluate` — evaluation uses the selected frame | Protocol [evaluate after F5][v-f5] | Editor [caller and callee evaluation][j-frame-eval] | Share a value that differs between frames. Separate evaluation errors from session loss. |
+| `debugger.watch` — a watch refreshes its value at the next stop | Editor [rendered Watch across step][v-stale] | Editor [evaluator and load-more callback][j-watch], installed run [visible native watch][record] | Share add, observe, step, observe again. An evaluator callback alone covers only part of a persistent watch. |
+| `debugger.control` — stepping reaches the next source position and continuing finishes or reaches a new stop | Editor [workbench Step Over][v-stale], Protocol [next and continue][v-f5] | Editor [step over and resume][j-hosted-debug], Component [step through functions][j-steps] | Share source and fresh stop identity. Keep individual action mappings native. |
+| `debugger.nested` — expanding a value exposes its actual children | Editor [Watch tree expansion][v-page] | Editor [structured value in selected frame][j-frame-eval] | Share a path to a nested leaf, including value and name. |
+| `debugger.collection-kinds` — named and indexed children remain distinguishable | Editor [mixed provider in Variables][v-groups] | Component [mixed, unreadable, and virtual views][j-groups], Platform [independent cursors][j-tree-pages] | Share accessible members and ordering within each view. Retain native grouping tests. |
+| `debugger.lazy-pages` — collapsed values avoid eager child reads and expansion retrieves bounded pages | Editor [first two ranges on both runtimes][v-page] | Editor [two watch pages][j-watch] and [collapsed inline member][j-inline], Component [provider reads][j-reads] | Share page contents and read deltas where instrumented. VS Code's request counts alone do not measure provider reads. |
+| `debugger.unknown-size` — an unknown count allows traversal through the final child | Editor [named continuation with 103 children][v-groups] | Platform [unknown indexed continuation][j-unknown], Component [actual Wire handles][j-groups] | Share traversal with identical shape and size. Preserve unknown versus zero. |
+| `debugger.stale-inspection` — a late page from an earlier stop cannot replace current children | Editor [held replies and rendered 777][v-stale] | Editor [old callback after step][j-watch], Platform [queued response after stop replacement][j-late] | Share final rows and fresh-stop identity. Keep each scheduler race in its native suite. |
+| `debugger.cancel-inspection` — cancellation of outstanding reads leaves a usable current session | Unit [targeted cancel forwarding][v-cancel-page] | Component [held and queued pages cancelled with zero reads][j-cancel-page] | Native cancellation trigger remains to be established. A discarded stale result alone cannot prove cancellation. |
+| `debugger.suspended-host-loss` — losing the application terminates suspended Debug with an error | Editor [passive loss with active siblings][v-loss] | Component [loss while suspended][j-loss] | Share failure without Continue, diagnostic, termination, and fresh launch. Keep transport error mapping native. |
+
+### Differences that affect interpretation
+
+**Admission and saving.** VS Code's execution manager rejects a second Run for the same document. A JetBrains client test starts two Runs of one source with independent runtime directories. The latter bypasses the native runner's admission decision. Verify both user-facing entry points before proposing a common same-file policy. Likewise VS Code offers Save and Run for a dirty file while the JetBrains runner saves the edited document. The common requirement is which source version executes after the editor accepts the launch. [VS Code admission and save][v-duplicate] · [JetBrains concurrent directories][j-concurrent-directory] · [JetBrains native save][j-save]
+
+**Presentation.** VS Code's leaf ranges and JetBrains' load-more callbacks expose the same ordered children with different gestures. A VS Code window's saved picker selection and a JetBrains Run configuration's saved selector also have different lifetimes. Share the selected runtime's effect on a launch. Keep gestures, placement, persistence scope, and focus in native tests. [VS Code runtime guide][v-runtime-guide] · [JetBrains runtime guide][j-runtime-guide] · [Packaged paging observations][record]
+
+**Coverage gaps.** Descriptor construction, a catalog filled by a fake RPC, an acknowledged DAP request, a visible scalar, and a reaped process answer different questions. No contradictory Ferret result on equivalent editor inputs was established by this audit. Native JetBrains LSP actions, exact-name discovery with the live host, and native cancellation of an inspection page are good places to gather new evidence.
+
+## Proposed testing layers
+
+| Layer | Responsibility | Disposition of current tests |
+| --- | --- | --- |
+| Editor-specific unit | Encoding, validation, state transitions, cancellation IDs, generation races, platform mappings. | Retain the grammar, configuration, coordinator, formatter, and adapter tests. Controlled responses make rare branches reproducible. |
+| Editor-specific integration | Native registrations, workbench interactions, UI thread/disposal rules, process and transport regression tests. | Retain real-daemon component tests, direct DAP tests, Quick Pick and Swing behavior, and native race/fault tests. Supplement gaps at the registered editor entry point. |
+| Shared conformance | The same user-observable Ferret operation, fixture, expected values, and assertions on each eligible editor. | Start with a new shared case. Move a duplicated assertion only after the shared case reaches the same boundary and reproduces its regression. Preserve unique native assertions. |
+| Packaged-editor acceptance | Install the actual distribution into a fresh profile, activate it, use its bundled daemon, and exercise a representative native flow. | Retain installed VSIX diagnostics and the packaged GoLand smoke. Reuse the first shared case here when an installed harness can supply its driver out of band. Record the artifact digest. |
+
+A driver may invoke a registered editor command, request completion from the editor, expand a real tree node, or call a native debugger model as the IDE would. It may passively observe adapter messages to correlate a stop, inject a fixture fault, or record a process exit. A conformance action cannot issue an LSP request to a server, a `DebugSession.customRequest('variables')`, an inline adapter message, or a gRPC Run in place of the editor operation. The same distinction applies on JetBrains to `RealDapLaunch` and direct execution clients. Some JetBrains frame tests start XDebugger with a test-created process starter, then use genuine native frame callbacks. They establish the latter behavior. Registered launch needs its own evidence. [Inline DAP client][v-inline] · [Standalone transport smoke][v-daemon-smoke] · [JetBrains DAP harness][j-real-dap] · [Frame fixture launcher][j-frame-launch]
+
+## Common runner and native drivers
+
+The runner and scenario live in `tools/editorium/internal/conformance` in the existing Go module. Its opt-in test entry point uses the central integration catalog to launch a Mocha extension host or a dedicated Gradle platform test. The Wire fixture module owns the application and the post-Stop client probe.
+
+| Approach | Benefit | Cost and decision |
+| --- | --- | --- |
+| Shared Go scenarios driving native test hosts | One owner for expected behavior, fixture barriers, concurrency, deadlines, cleanup, and results. Each driver performs small native operations and reports what happened. | A small control channel and two harness entry points are needed. Prefer this for the debugger case. |
+| Declarative scenarios interpreted in Mocha and JUnit | A shared file of inputs and expected outputs is sufficient for simple, independent queries. Each editor can run entirely in its familiar framework. | A pending page, step, release barrier, and sibling Run would require two implementations of event matching, cancellation and branching. Keep fixtures declarative and write scenario control flow once in Go. |
+
+**Implemented transport.** The native harness connects to an ephemeral Go loopback listener. Its first JSON line authenticates a random per-attempt token and declares the editor/build, protocol version, and supported operations. Only a compatible driver can run the case. Subsequent newline-delimited JSON messages carry a request ID and result or error, or an independent event with a session handle. The token is excluded from the bridge trace.
+
+The implemented operations are `open`, `configure`, `discover`, `select`, `breakpoint`, `launch`, `locals`, `stop`, and `shutdown`. The native debug observations are `stopped`, `terminated`, and `adapterExit`. Positions use the canonical source path and zero-based editor line and column when available. Frame handles belong to a specific stop generation. Drivers read native values and preserve their display text and available type. For the breakpoint case, Go requires a numeric type and parses the display value.
+
+The runner takes an event cursor before launch and Stop. Each stream retains up to 512 observations for matching, so a notification may precede its action response. Request and event waits have deadlines. A cancelled in-flight request closes the bridge, and each driver tears down its owned session on disconnect. Cleanup has an independent deadline. On Unix the JetBrains attempt supplies a private Gradle daemon registry. The pinned Gradle wrapper writes a daemon PID log there before its single-use daemon detaches. The runner waits for both the wrapper group and the registered group, including workers that outlive the daemon. It records forced cleanup as a failure and checks for surviving groups. On Windows the runner owns a kill-on-close job.
+
+### Driver design beyond this milestone
+
+The first milestone needs only the operations in the first four rows. Names here describe the boundary. They do not prescribe how an editor implements a gesture.
+
+| Domain | Smallest useful operations and observations |
+| --- | --- |
+| Workspace and document | Open/close the isolated workspace and open a saved fixture. Return a document handle, editor-reported identity, and language where exposed. The runner starts and shuts down the native harness. |
+| Runtime | Apply a runtime configuration, open or refresh discovery, observe catalog entries, and select one by exact identity for this launch. Return the name, provider, default and selection as the editor exposes them. |
+| Debug and inspection | Set a source breakpoint, start Debug, observe binding, suspension, selected frame/source, and terminal state. Read Locals through that frame and stop the specific session. Return handles and observed values. Keep child-exit and Wire-release evidence independently sourced. |
+| Events and evidence | Establish an event cursor, await observations after it, cancel a pending operation, and collect logs, relevant native output/model snapshots, and process evidence on failure. |
+| Later language and Run | Edit/save a document, observe versioned diagnostics, request completion/hover/format through the editor, start/stop a Run, collect its output and terminal outcome. Add each operation with its first scenario. |
+| Later debugger | Navigate/select frames, continue/step, evaluate, add a watch, expand children, request more, abandon a pending inspection. Some editors expose independent named/indexed views or continuation nodes. Capability policy determines the applicable assertions. |
+
+**Data.** Identify a saved document by workspace root and relative path segments, with its original URI retained for evidence. Convert editor positions at the boundary to zero-based lines and UTF-16 columns and use end-exclusive ranges. Preserve URI scheme and root identity. Never match by basename, fold case indiscriminately, or normalize runtime-host directory strings using the editor host's path rules. An unavailable location, count, or type stays absent. Keep original diagnostic text, severity, code, range, and document revision when available. Preserve a variable's name, display text, optional type, expandability, and any supplied named/indexed counts. Distinguish a continuation from a child and an unknown count from zero. Use opaque handles for runs, debug sessions, frames, and nodes. Retain raw output with its stream and order, explicit terminal outcome and optional exit code, and distinguish absent content from JSON null. Assertions can parse declared JSON. Drivers never evaluate FQL, invent counts, or manufacture an expected result.
+
+**Time and ownership.** Register listeners and take a cursor before issuing an action, including launch and Stop. Give each launch an operation ID before dispatch and associate it with the native session ID or process handler as soon as the editor supplies one. Buffer an early stop until that association is known. Reused display names cannot distinguish concurrent sessions. Use independent request IDs for overlapping operations. Keep a bounded per-driver event history with monotonically increasing delivery sequence and per-session stop generation. Signal overflow as loss of evidence. Correlate editor and fixture streams by launch, source and connection identity, without assuming a shared clock. Serialize only operations the native editor itself requires to run on its UI thread. On JetBrains, schedule UI work on the EDT and complete callbacks asynchronously. On VS Code, keep the extension host event loop available while the workbench acts.
+
+Frame and variable handles expire on resume, a replacement stop, or session end. Reject stale handles before using another stop's values. Retain any late response in the trace and inspect what the editor actually displayed after delivery. A driver discarding a callback cannot prove that the product discarded it. Give each operation and case a deadline. Propagate cancellation to the native operation when exposed and record the observed result. Cancelling a runner wait, cancelling a product request, stopping a debug session, and reaping its process are four distinct observations. Await the effect independently of the action acknowledgement.
+
+## Fixtures and process ownership
+
+| Resource | Owner, isolation, and reuse |
+| --- | --- |
+| FQL and workspaces | The runner copies the same immutable program into a fresh workspace per editor/case. VS Code already has [language and execution fixtures][v-fixtures] and a two-root workspace. JetBrains real-process suites generally write programs inline. Consolidate only programs whose contents, inputs and observations are shared. Leave grammar, multi-root settings, and IDE project setup with their owners. |
+| Runtime configuration | The runner writes JSON into the isolated workspace using the ready endpoint and a deterministic runtime name. Keep the application filesystem in a separate temporary root and separate it from any working-directory override. Tests that compare roots should put distinct marker values in each. Save through editor settings and wait for catalog observation before launch. |
+| Independent Wire application | Build the non-distributed [Wire fixture][host] once per compatible toolchain/host. Start a fresh process per case on its self-selected loopback port, keep stdin open, and read JSON events and stderr continuously. Only the fixture owner shuts it down or injects deliberate host loss. Existing [TypeScript][v-host] and [Kotlin][j-host] wrappers remain useful to their native suites. The common runner should own this lifecycle once for shared cases. |
+| Instrumentation and fault injection | Use `DEMO::IDENTITY` to prove remote execution. Later cases can hold compilation, connection, close, a variables read, or a tokenized `DEMO::BLOCK`. Await `armed` before triggering the operation and `held` before releasing or cancelling it. Match `compile`, `debugSession`, `connectionClosed`, and `released` to a specific connection. `DEMO::INSPECTED` can expose known, unknown, mixed, and unreadable children. Its read counter is host-wide. Compare deltas only across an isolated interval or use separate hosts. [Events][host-events] · [Barriers][host-barriers] · [Child provider][host-rows] |
+| Editor and daemon | The runner owns the disposable editor harness/profile and its workspace. The production integration and editor own LSP, the project/window execution daemon, and each DAP launch. Observe child identity while it is alive and wait for that child's exit. Ending Debug may legitimately leave the execution daemon serving the project. On final workspace/host shutdown, check remaining owned descendants. |
+| Versions and packages | Acquire the host daemon through the existing [single pin][pin] and cache verification. Reuse the [fixture module][host-module] and JetBrains' linked-module identity check. Keep driver code out of the VS Code production entry point and JetBrains main sources/resources. Validate actual VSIX entries, bundle inputs, and ZIP/JAR contents for absence of test code and fixtures when the drivers first ship alongside production builds. [VSIX validator][v-package] · [JetBrains build][j-gradle] |
+
+On failure, capture the event histories, model or screenshot, child status, and bounded logs first. Release held barriers, request editor-owned Stop and workspace closure, wait for each owned process, then close fixture stdin and await exit. Use a separate cleanup deadline and terminate only positively identified remaining descendants. Surface cleanup failures alongside the original assertion. A forced cleanup after a timeout cannot satisfy a graceful-release assertion. Each rerun uses new directories, a new endpoint, and a fresh profile or fully reset project. Preserve failing evidence outside disposable directories and redact credentials. Avoid fixed ports, platform shell signals as the only teardown mechanism, and sleeps as readiness checks.
+
+## First milestone
+
+**Case `debugger.wire.breakpoint-inspection`.** Run one Go case with identical assertions and fixture bytes for both integrations. Configure `local` as the default and `App` as the only named Wire entry. A mistaken local fallback cannot execute the fixture's function.
+
+```fql
+LET answer = DEMO::IDENTITY(41.5)
+RETURN answer
+```
+
+| Step | Acceptance evidence |
+| --- | --- |
+| 1. Start and configure | The runner starts a controlled fixture in its own root and receives `ready`. Apply the generated configuration through the editor. Observe a real catalog showing `App` with provider `wire` and `local` as default. Select the exact `App` entry for the launch. |
+| 2. Open and launch | Open the saved document, install a breakpoint on line two, arm observers, and launch from the production editor entry point using that selection. Record the adapter child's identity. Observe the fixture's compile of this source and debug-session creation on the same connection. |
+| 3. Confirm the stop | Observe successful binding and a breakpoint stop for this session at the fixture's return line. Establish the selected frame and source in the editor. A returned launch handle, a requested breakpoint, or a pause on entry is insufficient. |
+| 4. Read the local | Read the immediate Locals row named `answer` in the selected frame. Require a numeric type and a display value that parses to `41.5`. Scope and row observations must belong to that stop. The scenario owns the expected value. |
+| 5. Stop and verify release | Stop the suspended session through the editor. Require editor session termination, exit of that specific adapter, and one `connectionClosed` and one `released` for the launch connection. Accept independent arrival orders. Keep the external application alive throughout. |
+| 6. Prove survival and finish | From the fixture side, complete a fresh Wire handshake against the same process/endpoint and close that new binding. Give it its own connection ID. A PID or open TCP port is insufficient. Finally tear down the workspace, editor and fixture, and emit the same case ID, outcome, and supporting evidence for each editor. |
+
+**VS Code.** The isolated 1.95.0 workbench renders the registered Ferret Quick Pick. Playwright reads the primary label and provider detail, clicks the exact named row, then reopens the picker and reads its active item. Current-file Debug consumes that saved choice. A passive tracker pins the first stop and correlates the selected frame with the stack trace received after that stop. Resume, session termination, or a replacement stop invalidates the observation. The disposable workspace enables `debug.showVariableTypes`. The driver expands Locals and reads the rendered name, type, and display value of its immediate children. The extension host observes its actual child process closing independently of VS Code’s session termination event. The renderer selectors depend on the pinned workbench. [VS Code driver](../../extensions/vscode/src/conformance)
+
+**JetBrains.** A dedicated test sandbox stages the verified current-host executable and version marker beside the plugin libraries. The heavy platform fixture opens the runner’s workspace, applies the project configurable, chooses the named entry in the live Swing picker model, and launches the resulting configuration through the registered Debug executor. XDebugger supplies the verified breakpoint presentation, stop reason, source and selected frame. XValue tree callbacks supply the Locals. Headless selection exercises the production picker model. Native popup placement remains covered separately. [JetBrains driver](../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance)
+
+While suspended, the JetBrains driver finds the unique child of its test JVM whose executable matches the installed daemon and whose arguments are `dap --runtime-config <this attempt’s file>`. After native Stop it requires both session termination and completion of the same OS handle’s `onExit()`. The driver reads Unix arguments from the JDK. On Windows it pairs the direct child PID with the IntelliJ process list and decodes the OS command line with `CommandLineToArgv`. Missing or ambiguous identity fails the operation. Native Linux and Windows qualification is pending.
+
+**Wire survival.** The runner matches compilation of the fixture and debug-session creation to a connection ID. It requires one successful close and one stream release for that binding after Stop. A separate fixture client then performs a fresh handshake and runs `RETURN DEMO::IDENTITY(73)`. Go checks the actual numeric output and the distinct binding’s successful operation and release. Closing fixture stdin ends its engine after the editor finishes. [Fixture instrumentation](../../fixtures/wire-host/events.go) · [Fresh client](../../fixtures/wire-host/probe.go)
+
+**Task 1 teardown investigation.** The baseline Gradle daemon trace records `ProvenanceEvents.doStoreEntry` trying to obtain `ProvenanceStorage` after `HeavyPlatformTestCase.tearDown` disposed the project. Its JUnit result passed. A subsequent baseline run logged a held line-status tracker for the opened FQL file. The conformance fixture closes the file, run content, breakpoint and settings editor before project disposal, and retains worker stderr, JUnit output and IDE logs to expose late failures. No production lifecycle change was required.
+
+**Development-host validation, November 30, 2026.** On macOS arm64, one scoped run and two unscoped runs passed per editor using `ferretd 1.0.0-alpha.15`. VS Code 1.95.0 and IntelliJ IDEA IU-262.8665.337 each reported `answer = 41.5` at the return-line breakpoint. Every attempt recorded session termination, exit of the observed adapter, release of both Wire bindings, the fresh query result `73`, and successful cleanup. A temporary Go overlay changed the expected local to `42` for a separate VS Code run. It failed in the Locals phase, preserved the actual value and closed all test-owned resources. The six passing attempts used development hosts. Packaged-editor execution and native Linux/Windows qualification are later milestones.
+
+After the lifecycle fixes, three more unscoped runs passed on macOS arm64, including a fresh run after forced JetBrains cleanup. Both drivers reported `Float` and `41.5` from Locals. A wrong-value VS Code run preserved both in its failure and closed all four resources. A separate JetBrains run held at that breakpoint, suspended its test worker, and interrupted the Go runner. The result recorded the shutdown timeout and forced cleanup. An OS process check confirmed that the wrapper, detached Gradle daemon, worker, both `ferretd` children, and Wire host had all exited. An earlier scoped VS Code attempt exceeded its harness exit deadline after the assertions passed. Its scoped rerun exited cleanly.
+
+## Capability policy and reporting
+
+The shared case registry owns IDs, assertions, capability requirements, and applicability. Start with the single milestone case. A centrally reviewed policy defines **required common** capabilities per integration, **optional** features for which support may vary, and **editor-specific** behavior owned by native suites. A **known platform limitation** qualifies a particular editor, version, OS, and case with a reason, evidence, and review condition. Keep even an approved limitation visible. A driver reports available operations and native observations. It has no authority to waive a requirement.
+
+| Result | Meaning and effect |
+| --- | --- |
+| Passed | All required observations, assertions, and case cleanup succeeded. |
+| Failed | An assertion failed, the integration produced the wrong outcome, or an owned resource leaked. Capturing the error or retrying cannot turn that attempt into a pass. |
+| Unsupported | Central policy declares the capability inapplicable or optional and unsupported for this editor. A driver's unsupported response to a required operation is a discrepancy and fails qualification. |
+| Not implemented | The expected product feature, shared scenario, or necessary driver observation is missing. Record which one is missing. Any required cell remains unsatisfied. |
+| Blocked | An identified environmental prerequisite, crash of the test harness, or documented limitation prevented a trustworthy verdict. An editor crash caused by the operation is a product failure when attributable. Required blocked cells cannot qualify. |
+| Not executed | Filtered out, cancelled before start, missing shard, or missing result. Retain the reason. Judge a filtered local run against its selection. A missing required result prevents full qualification. |
+
+Each case names the contract IDs its assertions exercise. For example, the milestone covers discovery, named selection, breakpoint, locals, and lifecycle. A required contract with no registered case appears as **not implemented**. At discovery time, enumerate expected case/editor/OS cells from the registry, policy, and integration catalog. Emit one result per attempt with case ID, editor/build, OS/architecture, revision, daemon version, outcome, duration, and evidence paths. Join expected cells to results, reject conflicting final results, and show missing jobs and optional failures explicitly. Generate both the coverage matrix (which contracts have executable cases) and the conformance matrix (how those cases ran) from these records. Archive editor logs, native test reports, bridge and fixture traces, and cleanup outcomes with failed runs.
+
+## Repository integration and roadmap
+
+1. **Local vertical slice implemented.** The Make test operation supports optional `SUITE=conformance` and `CASE` selection. `make test SUITE=conformance` selects all eligible integrations, `make test vscode SUITE=conformance` selects one, and `make test jetbrains SUITE=conformance CASE=debugger` selects the debugger domain. Accept a full case ID or a complete dot-delimited domain prefix. Reject unknown suites and empty matches. Keep today's unfiltered commands and native suites working throughout. Demonstrate the same case on both editors, including independent repeat runs and evidence on failure.
+2. **Qualify across hosts.** Run the slice in the existing three-OS test jobs with fail-fast disabled. Use Xvfb where the workbench needs a display. Share binary acquisition, dependency caches, and fixture compilation. Initially isolate each case. Reuse an editor worker for later cases only when teardown proves the next case starts with clean settings, documents, sessions, and processes. Include both workflows when shared scenarios, fixture inputs, policy, orchestration, or the daemon pin change. Editor-only drivers can select their own workflow.
+3. **Adopt the gate.** Once reproducible on all target hosts, include required cases in normal scoped/unscoped test runs and carry their results through existing tag qualification. A daemon upgrade reruns both editors against the same pin, linked fixture modules, and matching schemas. Preserve the distinction between development-host evidence and installed VSIX/ZIP acceptance tied to the artifact digest. Keep signing, publishing, and recovery outside the conformance runner.
+4. **Expand by contract.** Add local and hosted Run with bindings, directory semantics, failures, and results. Then exercise cancellation, overlapping operations, and host loss with deterministic barriers. Add debugger page bounds, unknown totals, stale replies, and cancellation after each editor exposes a trustworthy native observation. Add language cases starting with edit/diagnostic/format on a real JetBrains LSP client. Revisit duplicated native assertions case by case. Future editors implement only applicable capabilities and can use their own native automation and lifecycle.
+
+[catalog]: ../../tools/editorium/extensions.go
+[catalog-test]: ../../tools/editorium/extensions_test.go#L8
+[host]: ../../fixtures/wire-host/main.go
+[host-barriers]: ../../fixtures/wire-host/barriers.go
+[host-events]: ../../fixtures/wire-host/events.go
+[host-module]: ../../fixtures/wire-host/go.mod
+[host-rows]: ../../fixtures/wire-host/inspection_rows.go
+[j-adapter]: ../../tools/editorium/jetbrains.go#L58
+[j-apply]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretNativeInspectionIntegrationTest.kt#L325
+[j-binary]: ../../extensions/jetbrains/src/main/kotlin/org/ferretlang/jetbrains/daemon/FerretdBinary.kt
+[j-bind]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretExecutionIntegrationTest.kt#L394
+[j-bp]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretNativeDebugIntegrationTest.kt#L37
+[j-cancel-page]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretCollectionInspectionIntegrationTest.kt#L138
+[j-ci]: ../../.github/workflows/jetbrains-validation.yml
+[j-concurrent-directory]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretExecutionIntegrationTest.kt#L352
+[j-configurable]: ../../extensions/jetbrains/src/main/kotlin/org/ferretlang/jetbrains/runtime/FerretRuntimeConfigurable.kt
+[j-directory]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretHostedExecutionIntegrationTest.kt#L21
+[j-empty]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/execution/FerretExecutionOutputFormatterTest.kt#L26
+[j-errors]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretExecutionIntegrationTest.kt#L432
+[j-fingerprint]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/daemon/FerretdRuntimeDiscoveryTest.kt#L338
+[j-first-use]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/daemon/FerretdRuntimeDiscoveryTest.kt#L59
+[j-frame-eval]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretNativeInspectionIntegrationTest.kt#L284
+[j-frame-launch]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretNativeInspectionIntegrationTest.kt#L355
+[j-gradle]: ../../extensions/jetbrains/build.gradle.kts
+[j-groups]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretCollectionInspectionIntegrationTest.kt#L86
+[j-host]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/WireHost.kt
+[j-hosted-debug]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretNativeInspectionIntegrationTest.kt#L79
+[j-hosted-run]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretNativeRunIntegrationTest.kt#L29
+[j-inline]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretNativeInspectionIntegrationTest.kt#L184
+[j-language]: ../../extensions/jetbrains/README.md#language-intelligence
+[j-late]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/debugger/FerretInspectionPlatformTest.kt#L390
+[j-launch]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/NativeFerretLaunch.kt
+[j-loss]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretHostedExecutionIntegrationTest.kt#L120
+[j-lsp-binary]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/lsp/FerretLspClientDescriptorTest.kt#L90
+[j-lsp-format]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/lsp/FerretLspClientDescriptorTest.kt#L28
+[j-lsp-provider]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/lsp/FerretLspIntegrationProviderTest.kt#L19
+[j-nav]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretNativeDebugIntegrationTest.kt#L124
+[j-offline]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretExecutionIntegrationTest.kt#L30
+[j-offline-run]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretExecutionIntegrationTest.kt#L55
+[j-package]: ../../tools/editorium/jetbrains.go#L222
+[j-parameters]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretDapInspectionIntegrationTest.kt#L46
+[j-picker]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/runtime/FerretRuntimePickerTest.kt#L20
+[j-position]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/debugger/FerretDebuggerPlatformTest.kt#L50
+[j-reads]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretCollectionInspectionIntegrationTest.kt#L61
+[j-real-dap]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/RealDapLaunch.kt
+[j-real-run]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/RealExecutionTestCase.kt
+[j-recognition]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/lang/FerretLanguageFileTypeTest.kt#L16
+[j-reconnect]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretHostedExecutionIntegrationTest.kt#L92
+[j-release]: ../../.github/workflows/release-jetbrains.yml
+[j-retry]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/daemon/FerretdRuntimeDiscoveryTest.kt#L101
+[j-runtime-guide]: ../../extensions/jetbrains/README.md#project-runtimes
+[j-save]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretNativeRunIntegrationTest.kt#L74
+[j-sessions]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretNativeInspectionIntegrationTest.kt#L337
+[j-settings]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/runtime/FerretRuntimeSettingsTest.kt#L20
+[j-smoke]: ../../extensions/jetbrains/README.md#smoke-test-the-packaged-plugin
+[j-steps]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretDapIntegrationTest.kt#L45
+[j-stop-debug]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretHostedExecutionIntegrationTest.kt#L79
+[j-stop-run]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretHostedExecutionIntegrationTest.kt#L55
+[j-tree]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/debugger/FerretInspectionPlatformTest.kt#L170
+[j-tree-pages]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/debugger/FerretInspectionPlatformTest.kt#L86
+[j-unknown]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/debugger/FerretInspectionPlatformTest.kt#L265
+[j-watch]: ../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/integration/FerretNativeInspectionIntegrationTest.kt#L136
+[make]: ../../Makefile
+[pin]: ../../ferretd.json
+[record]: ../../extensions/jetbrains/docs/debugger-validation.md#november-28-2026-paginated-inspection
+[release]: ../../tools/editorium/release.go#L215
+[v-adapter]: ../../tools/editorium/vscode.go#L81
+[v-bind]: ../../extensions/vscode/src/integration/execution.test.ts#L721
+[v-cancel-page]: ../../extensions/vscode/src/test/debug-adapter.test.ts#L52
+[v-caps]: ../../extensions/vscode/src/integration/lsp.test.ts#L55
+[v-ci]: ../../.github/workflows/vscode-validation.yml
+[v-cli]: ../../extensions/vscode/.vscode-test.mjs
+[v-config-change]: ../../extensions/vscode/src/integration/wire-debug.test.ts#L383
+[v-daemon-smoke]: ../../extensions/vscode/scripts/daemon-smoke.mjs
+[v-diag]: ../../extensions/vscode/src/integration/lsp.test.ts#L13
+[v-directory]: ../../extensions/vscode/src/integration/wire-debug.test.ts#L426
+[v-duplicate]: ../../extensions/vscode/src/integration/execution.test.ts#L1040
+[v-empty]: ../../extensions/vscode/src/test/execution-feedback.test.ts#L252
+[v-errors]: ../../extensions/vscode/src/integration/execution.test.ts#L912
+[v-f5]: ../../extensions/vscode/src/integration/wire-debug.test.ts#L161
+[v-fixtures]: ../../extensions/vscode/test/fixtures
+[v-format]: ../../extensions/vscode/src/integration/lsp.test.ts#L141
+[v-gate]: ../../extensions/vscode/src/integration/held-variable-reply.ts
+[v-grammar]: ../../extensions/vscode/src/test/grammar.test.ts#L172
+[v-groups]: ../../extensions/vscode/src/integration/wire-debug.test.ts#L136
+[v-host]: ../../extensions/vscode/src/integration/wire-host.ts
+[v-inline]: ../../extensions/vscode/src/integration/inline-debug-launch.ts
+[v-installed]: ../../extensions/vscode/src/installed-test/installed.integration.test.ts#L7
+[v-installed-script]: ../../extensions/vscode/scripts/test-installed.mjs
+[v-launch]: ../../extensions/vscode/src/integration/debug.test.ts#L118
+[v-loss]: ../../extensions/vscode/src/integration/wire-debug.test.ts#L496
+[v-lsp-restart]: ../../extensions/vscode/src/test/server.test.ts#L201
+[v-observer]: ../../extensions/vscode/src/integration/debug-observer.ts
+[v-offline]: ../../extensions/vscode/src/integration/execution.test.ts#L617
+[v-package]: ../../tools/editorium/vscode_vsix.go#L27
+[v-page]: ../../extensions/vscode/src/integration/wire-debug.test.ts#L123
+[v-picker]: ../../extensions/vscode/src/test/runtime-picker.test.ts#L10
+[v-picker-impl]: ../../extensions/vscode/src/runtime/picker.ts
+[v-process]: ../../extensions/vscode/src/integration/ferretd-processes.ts
+[v-recognition]: ../../extensions/vscode/src/test/extension.test.ts#L498
+[v-release]: ../../.github/workflows/release-vscode.yml
+[v-retry]: ../../extensions/vscode/src/test/runtime-coordinator.test.ts#L244
+[v-runtime-guide]: ../../extensions/vscode/README.md#runtime-catalog
+[v-stale]: ../../extensions/vscode/src/integration/wire-debug.test.ts#L145
+[v-stop-run]: ../../extensions/vscode/src/integration/wire-debug.test.ts#L473
+[v-survivors]: ../../extensions/vscode/src/integration/wire-debug.test.ts#L321
+[v-view]: ../../extensions/vscode/src/integration/variables-view.ts
+[v-wire]: ../../extensions/vscode/src/integration/wire-debug.test.ts#L14
+[v-workspace]: ../../extensions/vscode/test/fixtures/multi-root.code-workspace

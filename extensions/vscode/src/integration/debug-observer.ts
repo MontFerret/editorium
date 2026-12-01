@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 
-interface DebugMessage {
+export interface DebugMessage {
   type: string;
   seq?: number;
   request_seq?: number;
@@ -8,6 +8,7 @@ interface DebugMessage {
   arguments?: {
     variablesReference?: number; filter?: string; start?: number; count?: number; requestId?: number;
     expression?: string;
+    source?: { path?: string };
     supportsVariablePaging?: boolean; supportsVariableType?: boolean;
   };
   event?: string;
@@ -19,6 +20,7 @@ interface DebugMessage {
       namedVariables?: number; indexedVariables?: number; presentationHint?: { kind?: string } }>;
     breakpoints?: Array<{ verified: boolean; line?: number; column?: number; message?: string }>;
     runtimeName?: string;
+    stackFrames?: Array<{ id: number; source?: { path?: string }; line: number; column: number }>;
     threadId?: number;
     reason?: string;
     exitCode?: number;
@@ -74,6 +76,26 @@ export class DebugObserver implements vscode.Disposable {
 
   public wait(predicate: (value: DebugMessage) => boolean, ordinal = 1): Promise<DebugMessage> {
     return this.until(() => this.history.filter(predicate)[ordinal - 1], 'DAP message');
+  }
+
+  public waitAfter(stop: DebugMessage, predicate: (value: DebugMessage) => boolean): Promise<DebugMessage> {
+    const start = this.history.indexOf(stop) + 1;
+    return this.until(() => this.history.slice(start).find(predicate), 'DAP message after stop');
+  }
+
+  public async duringStop<T>(stop: DebugMessage, read: () => Promise<T>): Promise<T> {
+    const start = this.history.indexOf(stop);
+    const check = () => {
+      const invalidated = this.history.slice(start + 1).some(m =>
+        ['continued', 'stopped', 'terminated', 'exited'].includes(m.event ?? '') ||
+        (m.success && ['continue', 'next', 'stepIn', 'stepOut', 'restartFrame', 'goto'].includes(m.command ?? '')));
+      if (start < 0 || stop.event !== 'stopped' || this.editorEnded || invalidated)
+        throw new Error('Debug session left the observed stop');
+    };
+    check();
+    const result = await read();
+    check();
+    return result;
   }
 
   public async waitForEditorEnd(): Promise<void> {
