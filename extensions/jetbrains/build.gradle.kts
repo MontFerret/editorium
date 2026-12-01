@@ -39,6 +39,7 @@ dependencies {
 }
 
 intellijPlatform {
+    providers.gradleProperty("conformanceSandbox").orNull?.let { sandboxContainer.fileValue(File(it)) }
     pluginConfiguration {
         ideaVersion {
             sinceBuild = providers.gradleProperty("pluginSinceBuild")
@@ -168,6 +169,7 @@ tasks {
         testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
     test {
+        exclude("**/conformance/NativeDriverTest.class")
         useJUnit {
             excludeCategories("org.ferretlang.jetbrains.integration.FerretdIntegrationTest")
         }
@@ -267,5 +269,26 @@ intellijPlatformTesting.testIde.register("ferretdIntegrationTest") {
         useJUnit {
             includeCategories("org.ferretlang.jetbrains.integration.FerretdIntegrationTest")
         }
+    }
+}
+
+intellijPlatformTesting.testIde.register("conformanceTest") {
+    testFramework(TestFrameworkType.Platform)
+    task {
+        include("**/conformance/NativeDriverTest.class")
+        providers.environmentVariable("EDITORIUM_EVIDENCE").orNull?.let {
+            reports.junitXml.outputLocation.fileValue(File(it, "junit"))
+        }
+        testLogging.events("failed", "standardError")
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf("Each bridge belongs to a live runner") { true }
+        useJUnit()
+    }
+}
+
+tasks.withType<PrepareSandboxTask>().matching { it.name == "prepareSandbox_conformanceTest" }.configureEach {
+    from(providers.gradleProperty("conformancePayload")) {
+        into(pluginName.map { "$it/ferretd" })
+        filesMatching(listOf("darwin/**/ferretd", "linux/**/ferretd")) { permissions { unix("rwxr-xr-x") } }
     }
 }

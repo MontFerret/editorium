@@ -20,11 +20,18 @@ import (
 )
 
 func main() {
+	probeEndpoint := flag.String("probe", "", "open a fresh binding and print the survival query output")
 	root := flag.String("root", ".", "application filesystem root")
 	controlled := flag.Bool("control", false, "enable integration-test barriers on stdin")
 	incompatible := flag.Bool("incompatible-handshake", false, "return a mismatched Wire revision for negative tests")
 	flag.Parse()
-	if err := serve(*root, *controlled, *incompatible); err != nil {
+	var err error
+	if *probeEndpoint != "" {
+		err = probe(*probeEndpoint, os.Stdout)
+	} else {
+		err = serve(*root, *controlled, *incompatible)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

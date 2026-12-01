@@ -98,6 +98,10 @@ func (e *events) observeOperation(ctx context.Context, request any, _ *grpc.Unar
 	}
 	reply, err := handle(ctx, request)
 	switch r := request.(type) {
+	case *wirev1.RunRequest:
+		if err == nil {
+			e.emit(event{Event: "run", Token: r.GetSource().GetName(), ID: id})
+		}
 	case *wirev1.EvaluateFrameRequest:
 		reads := e.reads.Load()
 		e.emit(event{Event: "evaluated", ID: id, Reads: &reads})
