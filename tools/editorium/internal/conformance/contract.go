@@ -37,4 +37,5 @@ type launch struct {
 type wireEvent struct {
 	Event, Token, Endpoint string
 	ID                     uint64
+	Root                   *string
 }

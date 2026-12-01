@@ -63,7 +63,11 @@ func serve(root string, controlled, incompatible bool) (err error) {
 	host, err := uapi.New(version, ferret.WithFSRoot(root),
 		ferret.WithFunctionsRegistrar(func(ns runtime.Namespace) {
 			ns.Namespace("DEMO").Function().A2().Add("INSPECTED", func(ctx context.Context, shape, size runtime.Value) (runtime.Value, error) {
-				return newInspectionRows(ctx, shape, size, &events.reads)
+				row, err := newInspectionRows(ctx, shape, size, &events.reads)
+				if err != nil && controlled {
+					events.emit(event{Event: "operationFailed", Token: "DEMO::INSPECTED"})
+				}
+				return row, err
 			})
 			functions := ns.Namespace("DEMO").Function().A1()
 			functions.Add("IDENTITY", func(_ context.Context, value runtime.Value) (runtime.Value, error) {

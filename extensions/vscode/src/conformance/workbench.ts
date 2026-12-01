@@ -17,6 +17,12 @@ export class Workbench {
     return message.innerText();
   }
 
+  async saveAndRun(): Promise<void> {
+    const toast = this.page.locator('.notifications-toasts .notification-list-item')
+      .filter({ hasText: 'Save the document before running Ferret?' });
+    await toast.getByText('Save and Run', { exact: true }).click();
+  }
+
   async acceptSuggestion(label: string) {
     await vscode.commands.executeCommand('editor.action.triggerSuggest');
     const widget = this.page.locator('.suggest-widget.visible');

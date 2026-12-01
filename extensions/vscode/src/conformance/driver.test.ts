@@ -7,21 +7,42 @@ import { extensionId } from '../test/extension-identity';
 import { LanguageDriver } from './language-driver';
 import { LanguageServerObserver } from './language-server-observer';
 import { DebugDriver } from './debug-driver';
+import { ExecutionDriver } from './execution-driver';
 import { Workbench } from './workbench';
 
 suite('Shared conformance bridge', () => {
   test('serves native editor operations', async () => {
     const executable = process.env.FERRETD_TEST_PATH!;
     const language = process.env.EDITORIUM_CASE?.startsWith('language.');
+    const execution = process.env.EDITORIUM_CASE?.startsWith('execution.');
     const [host, port] = process.env.EDITORIUM_BRIDGE!.split(':');
     const socket = connect(Number(port), host);
     await once(socket, 'connect');
     const input = createInterface({ input: socket });
     const write = (data: unknown) => socket.write(JSON.stringify(data) + '\n');
-    let driver: LanguageDriver | DebugDriver | undefined;
-    const observer = language
+    let documents: LanguageDriver | undefined;
+    let debug: DebugDriver | undefined;
+    let run: ExecutionDriver | undefined;
+    const observer = language || execution
       ? new LanguageServerObserver(executable)
       : undefined;
+    const emit = (event: string, session: string, data?: unknown) => {
+      if (!socket.destroyed && !socket.writableEnded) write({ event, session, data });
+    };
+    const close = async () => {
+      try { await run?.close(); } finally {
+        run = undefined;
+        if (debug) {
+          const owned = debug;
+          debug = undefined;
+          await owned.close();
+        } else if (language && documents) {
+          const owned = documents;
+          documents = undefined;
+          await owned.close();
+        }
+      }
+    };
     try {
       if (!language)
         await vscode.workspace
@@ -43,15 +64,12 @@ suite('Shared conformance bridge', () => {
       const workbench = await Workbench.connect(
         process.env.FERRET_TEST_USER_DATA!,
       );
-      driver = language
-        ? new LanguageDriver(observer!, workbench)
-        : new DebugDriver(
-            workbench,
-            new FerretdProcesses(executable),
-            (event, session, data) => {
-              if (!socket.destroyed) write({ event, session, data });
-            },
-          );
+      if (observer) documents = new LanguageDriver(observer, workbench);
+      if (!language) debug = new DebugDriver(workbench, new FerretdProcesses(executable), emit);
+      if (execution) {
+        run = new ExecutionDriver(documents!, workbench, emit);
+        await run.initialize();
+      }
       write({
         token: process.env.EDITORIUM_TOKEN,
         protocol: 1,
@@ -69,6 +87,7 @@ suite('Shared conformance bridge', () => {
               'locals',
               'stop',
               'shutdown',
+              ...(execution ? [...LanguageDriver.operations.filter(op => op.startsWith('document.')), ...ExecutionDriver.operations] : []),
             ],
       });
       for await (const line of input) {
@@ -79,13 +98,14 @@ suite('Shared conformance bridge', () => {
         };
         try {
           if (method === 'shutdown') {
-            const owned = driver;
-            driver = undefined;
-            await owned!.close();
+            await close();
             write({ id, result: {} });
             return;
           }
-          write({ id, result: await driver!.dispatch(method, params ?? {}) });
+          const driver = method.startsWith('execution.') ? run
+            : language || method.startsWith('document.') ? documents : debug;
+          if (!driver) throw new Error('Unavailable operation ' + method);
+          write({ id, result: await driver.dispatch(method, params ?? {}) });
         } catch (error) {
           write({ id, error: String(error) });
           if (method === 'shutdown') throw error;
@@ -95,8 +115,7 @@ suite('Shared conformance bridge', () => {
     } finally {
       input.close();
       socket.end();
-      await driver?.close();
-      observer?.dispose();
+      try { await close(); } finally { observer?.dispose(); }
     }
   });
 });
