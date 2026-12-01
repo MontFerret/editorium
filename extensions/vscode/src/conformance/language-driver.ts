@@ -1,7 +1,8 @@
+import { realpath } from 'node:fs/promises';
 import { dirname, relative, isAbsolute, sep } from 'node:path';
 import * as vscode from 'vscode';
-import { LanguageServerObserver } from './language-server-observer';
-import { Workbench } from './workbench';
+import type { LanguageServerObserver } from './language-server-observer';
+import type { Workbench } from './workbench';
 
 export class LanguageDriver {
   static readonly operations = [
@@ -26,14 +27,20 @@ export class LanguageDriver {
   private readonly docs = new Map<string, vscode.TextDocument>();
   private next = 0;
   constructor(
-    private readonly server: LanguageServerObserver,
-    private readonly workbench: Workbench,
+    private readonly server: Pick<
+      LanguageServerObserver,
+      'pid' | 'transition' | 'closing' | 'diagnostics'
+    >,
+    private readonly workbench: Pick<
+      Workbench,
+      'languageFailure' | 'acceptSuggestion' | 'close'
+    >,
   ) {}
 
-  private snapshot(handle: string, d: vscode.TextDocument) {
+  private async snapshot(handle: string, d: vscode.TextDocument) {
     return {
       handle,
-      path: d.uri.fsPath,
+      path: await realpath(d.uri.fsPath),
       uri: d.uri.toString(),
       revision: String(d.version),
       language: d.languageId,
@@ -94,7 +101,7 @@ export class LanguageDriver {
       case 'document.read':
         return snapshot();
       case 'document.close': {
-        const observed = snapshot();
+        const observed = await snapshot();
         await vscode.window.showTextDocument(d, { preview: false });
         let listener: vscode.Disposable | undefined;
         let timer: NodeJS.Timeout | undefined;
@@ -148,7 +155,7 @@ export class LanguageDriver {
       }
       case 'diagnostics': {
         const diagnostics = await this.server.diagnostics(d);
-        return { ...snapshot(), diagnostics };
+        return { ...await snapshot(), diagnostics };
       }
       case 'format':
         await vscode.window.showTextDocument(d, { preview: false });
@@ -161,7 +168,7 @@ export class LanguageDriver {
           this.position(d, p.position),
         );
         return {
-          ...snapshot(),
+          ...await snapshot(),
           hover: values
             .flatMap((h) =>
               h.contents.map((c) => (typeof c === 'string' ? c : c.value)),
@@ -184,9 +191,9 @@ export class LanguageDriver {
             ? first.range.start
             : (first.targetSelectionRange ?? first.targetRange).start;
         return {
-          ...snapshot(),
+          ...await snapshot(),
           target: {
-            path: ('uri' in first ? first.uri : first.targetUri).fsPath,
+            path: await realpath(('uri' in first ? first.uri : first.targetUri).fsPath),
             position: { line: pos.line, column: pos.character },
           },
         };
@@ -199,7 +206,7 @@ export class LanguageDriver {
             this.position(d, p.position),
           );
         return {
-          ...snapshot(),
+          ...await snapshot(),
           candidates: result.items
             .filter((i) => i.kind !== vscode.CompletionItemKind.Text)
             .map((i) =>
@@ -248,7 +255,7 @@ export class LanguageDriver {
                 category === 'variable' ? 'identifier' : category;
           });
         }
-        return { ...snapshot(), categories };
+        return { ...await snapshot(), categories };
       }
       default:
         throw new Error('Unknown language operation ' + method);
