@@ -1,0 +1,2 @@
+LET answer = TO_STRING(IO::FS::READ("marker.txt"))
+RETURN answer

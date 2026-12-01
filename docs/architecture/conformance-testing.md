@@ -14,6 +14,9 @@ make test SUITE=conformance CASE=debugger
 make test SUITE=conformance CASE=execution
 make test vscode SUITE=conformance CASE=execution
 make test jetbrains SUITE=conformance CASE=execution.cancel
+make test SUITE=conformance CASE=runtime
+make test vscode SUITE=conformance CASE=runtime
+make test jetbrains SUITE=conformance CASE=runtime
 make test SUITE=conformance
 ```
 
@@ -76,15 +79,15 @@ The IDs below identify the 44 behavioral contracts. Each linked test points to t
 
 | Contract and expected observation | VS Code evidence | JetBrains evidence | Shared testing decision |
 | --- | --- | --- | --- |
-| `runtime.configure` — applying a configuration makes it available to the next eligible discovery or launch | Editor [setting and Reload in suite setup][v-wire] | Platform [Apply and reset][j-settings], Component [first use][j-first-use] | Share setting application. Native suites own persistence scope and controls. |
-| `runtime.discover` — the editor shows the configured name, provider, and default | Unit [picker entries][v-picker], Editor [ordinal picker actions][v-f5] | Platform [live picker model with fake discovery][j-picker], Component [offline catalog][j-offline] | First milestone. Observe the named entry in a real catalog and distinguish it from an unresolved saved selection. |
-| `runtime.select-default` — default follows the configured runtime, including Wire | Editor [F5 and empty override][v-f5] | Editor [default hosted Debug][j-hosted-debug] and [Run][j-hosted-run] | Share through both launch modes. |
-| `runtime.select-named` — an exact selector chooses that runtime under a different default | Editor [picked local and explicit overrides][v-f5] | Editor [explicit App with local default][j-hosted-run] | Share exact identity and a provider-specific outcome. |
-| `runtime.config-change` — a saved change preserves admitted work and requires Reload for new work | Editor [file transitions during suspension][v-config-change] | Editor [suspended session with service-level Apply][j-apply], Component [fingerprint during startup][j-fingerprint] | Share visible stale state and survival. Keep fingerprint race injection native. |
-| `runtime.reload` — an explicit reload adopts the replacement once active work releases ownership | Editor [Reload around overlapping launches][v-survivors] | Platform [disabled Reload while busy][j-settings], Component [reread after Reload][j-offline] | Share using a changed runtime and evidence of the newly adopted configuration. |
-| `runtime.retry` — discovery can retry on the live replacement generation | Unit [retry preserves live daemon][v-retry] | Component with fakes [retry on same daemon][j-retry] | Share only when a discovery fault can be injected without substituting the discovery operation. |
-| `runtime.unavailable` — an offline runtime can be listed and explicitly selecting it fails without a local result | Component [offline default for Run and Debug][v-offline] | Component [offline selection and explicit local][j-offline-run] | Supplement with a real catalog and native launch error. Listing alone says nothing about reachability. |
-| `runtime.reconnect` — a lost application fails its work and an explicit launch reaches a replacement | Editor [loss, Reload, new Run and Debug][v-loss] | Component [replacement and no replay][j-reconnect] | Share failure, deliberate recovery, and absence of replay on the replacement. |
+| `runtime.configure` — applying a configuration makes it available to the next eligible discovery or launch | Editor [setting and Reload in suite setup][v-wire] | Platform [Apply and reset][j-settings], Component [first use][j-first-use] | Shared `runtime.configure` covers first use and pending path changes. Native suites own persistence scope and settings controls. |
+| `runtime.discover` — the editor shows the configured name, provider, and default | Unit [picker entries][v-picker], Editor [ordinal picker actions][v-f5] | Platform [live picker model with fake discovery][j-picker], Component [offline catalog][j-offline] | Shared `runtime.discover` opens the native picker, verifies the real catalog, and distinguishes an unresolved saved selection. |
+| `runtime.select-default` — default follows the configured runtime, including Wire | Editor [F5 and empty override][v-f5] | Editor [default hosted Debug][j-hosted-debug] and [Run][j-hosted-run] | Shared `runtime.select-default` covers local and Wire defaults through Run and Debug. |
+| `runtime.select-named` — an exact selector chooses that runtime under a different default | Editor [picked local and explicit overrides][v-f5] | Editor [explicit App with local default][j-hosted-run] | Shared `runtime.select-named` selects two prefix-sharing Wire entries and explicitly selects local with a Wire default. |
+| `runtime.config-change` — a saved change preserves admitted work and requires Reload for new work | Editor [file transitions during suspension][v-config-change] | Editor [suspended session with service-level Apply][j-apply], Component [fingerprint during startup][j-fingerprint] | Shared `runtime.config-change` and `runtime.config-change.contents` cover a held Run and suspended Debug across path and byte changes. Native suites retain fingerprint race coverage. |
+| `runtime.reload` — an explicit reload adopts the replacement once active work releases ownership | Editor [Reload around overlapping launches][v-survivors] | Platform [disabled Reload while busy][j-settings], Component [reread after Reload][j-offline] | Both shared transition cases exercise busy Reload and generation retirement. Shared `runtime.reload` covers malformed replacement startup and explicit repair. |
+| `runtime.retry` — discovery can retry on the live replacement generation | Unit [retry preserves live daemon][v-retry] | Component with fakes [retry on same daemon][j-retry] | Shared qualification gap. The pinned live daemon serves an in-memory startup catalog. A shared case needs a deterministic recoverable fault after daemon startup and before successful catalog discovery. |
+| `runtime.unavailable` — an offline runtime can be listed and explicitly selecting it fails without a local result | Component [offline default for Run and Debug][v-offline] | Component [offline selection and explicit local][j-offline-run] | Shared `runtime.unavailable` covers catalog visibility, explicit and default offline selection in Run and Debug, resource release, and recovery with an available selection. |
+| `runtime.reconnect` — a lost application fails its work and an explicit launch reaches a replacement | Editor [loss, Reload, new Run and Debug][v-loss] | Component [replacement and no replay][j-reconnect] | Shared `runtime.reconnect` covers abrupt application loss during Run, deliberate recovery, and replay detection. |
 
 ### Debugging and inspection
 
@@ -296,6 +299,16 @@ make package-check jetbrains
 ```
 
 The development run retained command logs in `.dist/execution-validation` and per-attempt evidence in `.dist/conformance`.
+
+## Shared runtime management scenarios
+
+The Go registry runs nine runtime cases for eight contracts. VS Code uses its workspace setting, Quick Pick, and registered commands. JetBrains uses the production settings form, the runtime picker in the native Run configuration, and its registered runners. The runner uses picker evidence for the selection and correlates Run output or suspended Debug Locals with the workspace marker or the intended application's marker and Wire connection. [Shared runtime cases](../../tools/editorium/internal/conformance/runtime_scenarios.go) · [Runtime query fixtures](../../fixtures/conformance/runtime)
+
+The transition cases keep a Run held at an application barrier and Debug suspended while changing either the path or the bytes. The same-path case exercises the Debug fingerprint check before testing pending Run admission. VS Code reports a busy Reload through its command notification. JetBrains exposes a disabled Reload button. After native completion and Stop, the runner requires the original `serve` process to exit and validates the replacement catalog, process, and Wire binding. JetBrains observes live children and keeps the handles it has already seen. The malformed replacement case checks the startup diagnostic and absence of a live generation before repairing the file and invoking Reload again.
+
+The reconnect case terminates the first application with a specific operation held. Both editors can report close RPC warnings after the killed application loses its transport. Ferretd's pinned close paths settle and remove the daemon-side resources even when the remote close returns an error. The case retains each warning on the failed Run and observes local ownership release through successful Reload and the retirement of the original daemon. The replacement must receive exactly one binding for the new source and token. The runner checks the full replacement event history after the editor and application stop. Suspended-debug host-loss and native fingerprint races retain their existing coverage.
+
+Per-attempt evidence includes revision paths and hashes, native picker observations, action outcomes, daemon snapshots, adapter and session identities, Run results and cleanup diagnostics, and a separate event stream for each application. Discovery retry retains the existing native tests until the harness can induce a recoverable discovery-only fault against a live replacement process.
 
 ## Capability policy and reporting
 

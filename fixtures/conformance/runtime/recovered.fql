@@ -1,0 +1,4 @@
+RETURN {
+    marker: TO_STRING(IO::FS::READ("marker.txt")),
+    token: @token
+}

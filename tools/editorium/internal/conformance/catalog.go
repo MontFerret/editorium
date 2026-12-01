@@ -8,6 +8,7 @@ type Case struct {
 	contracts, files, operations []string
 	language                     func(*languageSession) error
 	execution                    func(*executionSession) error
+	runtime                      func(*runtimeSession) error
 	wire                         bool
 }
 
@@ -28,6 +29,7 @@ func Select(filter string) []Case {
 		language("language.lifecycle", nil, []string{query}, []string{"document.edit", "diagnostics", "server.status", "server.restart", "server.disrupt", "hover"}, lifecycle),
 	}
 	cases = append(cases, executionCases()...)
+	cases = append(cases, runtimeCases()...)
 	var selected []Case
 	for _, c := range cases {
 		if filter == "" || c.ID == filter || strings.HasPrefix(c.ID, filter+".") {

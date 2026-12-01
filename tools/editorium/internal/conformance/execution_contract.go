@@ -28,6 +28,7 @@ type executionEvidence struct {
 	Result      json.RawMessage `json:",omitempty"`
 	WireBinding uint64          `json:",omitempty"`
 	BlockToken  string          `json:",omitempty"`
+	Cleanup     []string        `json:",omitempty"`
 	WireEvents  []wireEvent     `json:",omitempty"`
 }
 

@@ -12,7 +12,8 @@ export class DebugDriver {
 
   private subscriptions: vscode.Disposable[] = [];
   constructor(private readonly view: Workbench, private readonly processes: FerretdProcesses,
-    private readonly emit: (event: string, session: string, data?: unknown) => void) {}
+    private readonly emit: (event: string, session: string, data?: unknown) => void,
+    private readonly runtimeCases = false) {}
 
   async dispatch(method: string, params: Record<string, unknown>): Promise<unknown> {
     switch (method) {
@@ -25,18 +26,34 @@ export class DebugDriver {
       case 'configure': {
         const config = vscode.workspace.getConfiguration('ferret');
         await config.update('runtime.configPath', params.path, vscode.ConfigurationTarget.Workspace);
-        await vscode.commands.executeCommand('ferret.reloadRuntimes');
+        if (!this.runtimeCases) await vscode.commands.executeCommand('ferret.reloadRuntimes');
         return {};
       }
-      case 'discover': return this.view.catalog();
+      case 'discover': return this.runtimeCases ? this.view.runtimeCatalog() : this.view.catalog();
+      case 'runtime.reload': return this.view.reloadRuntimes();
+      case 'runtime.processes': {
+        const children = (['serve', 'dap'] as const).flatMap(mode =>
+          this.processes.starts(mode).map(child => ({ mode, child })));
+        if (params.waitForExit) {
+          const found = children.find(({ child }) => child.pid === params.waitForExit);
+          if (!found) throw new Error('Unknown daemon PID ' + params.waitForExit);
+          await this.processes.closed([found.child]);
+        }
+        return children.map(({ mode, child }) => {
+          const flag = child.spawnargs.indexOf('--runtime-config');
+          return { mode, pid: child.pid, alive: child.exitCode === null && child.signalCode === null,
+            config: flag < 0 ? '' : child.spawnargs[flag + 1] };
+        });
+      }
       case 'select': return this.view.select(String(params.name));
       case 'breakpoint': {
+        if (this.breakpoint) vscode.debug.removeBreakpoints([this.breakpoint]);
         this.breakpoint = new vscode.SourceBreakpoint(new vscode.Location(this.document!.uri,
           new vscode.Position(Number(params.line), Number(params.column))));
         vscode.debug.addBreakpoints([this.breakpoint]);
         return {};
       }
-      case 'launch': return this.launch();
+      case 'launch': return params.probe ? this.probe(String(params.id), String(params.path)) : this.launch();
       case 'locals': {
         const active = this.active;
         if (!active || !this.observer || params.session !== active.session || params.frame !== active.frame ||
@@ -75,6 +92,13 @@ export class DebugDriver {
   }
 
   private async launch() {
+    if (this.observer) {
+      await this.processes.closed(this.processes.starts('dap'));
+      this.observer.dispose();
+      for (const d of this.subscriptions.splice(0)) d.dispose();
+    }
+    await vscode.window.showTextDocument(this.document!);
+    const before = this.processes.starts('dap').length;
     const observer = new DebugObserver('Debug Current Ferret File');
     this.observer = observer;
     this.subscriptions.push(vscode.debug.onDidTerminateDebugSession(s => {
@@ -84,7 +108,7 @@ export class DebugDriver {
     const ack = await observer.wait(m => m.command === 'launch');
     if (!ack.success) throw new Error(ack.message ?? 'Launch failed');
     const session = observer.session!.id;
-    const children = this.processes.starts('dap');
+    const children = this.processes.starts('dap').slice(before);
     if (children.length !== 1 || !children[0]?.pid) throw new Error('Cannot identify the live adapter child');
     const child = children[0];
     const pid = child.pid;
@@ -108,6 +132,26 @@ export class DebugDriver {
     this.emit('stopped', session, { frame: selected, generation, reason: stop.body?.reason,
       verified: binding.body?.breakpoints?.[0]?.verified, position });
     return { session, pid, runtime: ack.body?.runtimeName };
+  }
+
+  private async probe(id: string, path: string) {
+    const before = this.processes.starts('dap').length;
+    const observer = new DebugObserver(id);
+    try {
+      const started = await Promise.resolve(vscode.debug.startDebugging(undefined, {
+        type: 'ferret', request: 'launch', name: id, program: path,
+      })).catch(() => false);
+      if (!started && this.processes.starts('dap').length === before)
+        return { outcome: 'rejected', diagnostic: await this.view.debugFailure() };
+      const ack = await observer.wait(m => m.command === 'launch');
+      if (ack.success) return { outcome: 'started', runtime: ack.body?.runtimeName };
+      await this.processes.closed(this.processes.starts('dap').slice(before));
+      return { outcome: 'failed', diagnostic: ack.message };
+    } finally {
+      await observer.stopIfActive();
+      observer.dispose();
+      await this.processes.closed(this.processes.starts('dap').slice(before));
+    }
   }
 
   async close() {

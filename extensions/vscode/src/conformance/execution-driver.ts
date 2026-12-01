@@ -15,8 +15,9 @@ export class ExecutionDriver {
     private readonly documents: LanguageDriver,
     private readonly workbench: Workbench,
     emit: (event: string, id: string, data: unknown) => void,
+    observeCleanup = false,
   ) {
-    this.observer = new ExecutionOutputObserver(emit);
+    this.observer = new ExecutionOutputObserver(emit, observeCleanup);
   }
 
   async initialize(): Promise<void> {
@@ -41,7 +42,7 @@ export class ExecutionDriver {
         this.observer.register(displayExecutionPath(document.uri), run);
         this.ids.add(id);
         const command = vscode.commands.executeCommand('ferret.runFile', {
-          runtimeName: p.runtime,
+          ...(typeof p.runtime === 'string' ? { runtimeName: p.runtime } : {}),
           parameters: p.bindings,
           workingDirectory: p.workingDirectory,
         });

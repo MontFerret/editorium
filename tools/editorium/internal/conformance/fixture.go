@@ -19,6 +19,7 @@ type fixture struct {
 	stream   *io.PipeWriter
 	endpoint string
 	binary   string
+	lost     bool
 }
 
 func startFixture(binary, root string, log *os.File) (*fixture, error) {
@@ -70,6 +71,9 @@ func (f *fixture) eventAfter(ctx context.Context, cursor int, name string, id ui
 	})
 }
 func (f *fixture) close() error {
+	if f.lost {
+		return f.child.tree.close(time.Now().Add(8*time.Second), nil)
+	}
 	err := f.child.finish(8*time.Second, nil)
 	// Release the reader even when the OS could not reap the fixture in time.
 	f.stream.Close()
@@ -87,6 +91,27 @@ func (f *fixture) close() error {
 		return fmt.Errorf("expected one fixture engine shutdown, got %d", count)
 	}
 	return nil
+}
+
+func (f *fixture) lose(ctx context.Context) error {
+	select {
+	case <-f.child.done:
+		return fmt.Errorf("Wire application exited before simulated loss: %v", f.child.err)
+	default:
+	}
+	if err := f.child.cmd.Process.Kill(); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-f.drained:
+		f.lost = true
+		if f.child.err == nil {
+			return fmt.Errorf("abrupt Wire application loss exited successfully")
+		}
+		return nil
+	}
 }
 
 func (f *fixture) control(action, name string) error {

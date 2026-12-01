@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -33,7 +34,10 @@ func (s *executionSession) call(method string, params any, result any) {
 }
 
 func (s *executionSession) open(file string) (d observation) {
-	path := filepath.Join(s.workspace, "execution", file)
+	return s.openAt(filepath.Join(s.workspace, "execution", file))
+}
+
+func (s *executionSession) openAt(path string) (d observation) {
 	s.call("document.open", map[string]string{"path": path}, &d)
 	s.require(d.Path == path && d.URI != "" && d.Handle != "" && d.Revision != "" && !d.Dirty, "invalid open observation for %s: %+v", path, d)
 	return d
@@ -58,8 +62,14 @@ func (s *executionSession) configure() {
 }
 
 func (s *executionSession) start(d observation, runtime, dir string, bindings map[string]any) (record *executionEvidence, cursor int) {
+	record, cursor = s.startRun(d, &runtime, dir, bindings)
+	s.admission(record, cursor)
+	return
+}
+
+func (s *executionSession) startRun(d observation, selector *string, dir string, bindings map[string]any) (record *executionEvidence, cursor int) {
 	id := fmt.Sprintf("run-%d", len(s.evidence)+1)
-	record = &executionEvidence{ID: id, Source: executionAdmission{d.Path, d.URI, d.Revision}, Runtime: runtime}
+	record = &executionEvidence{ID: id, Source: executionAdmission{d.Path, d.URI, d.Revision}}
 	if s.err != nil {
 		return
 	}
@@ -69,31 +79,35 @@ func (s *executionSession) start(d observation, runtime, dir string, bindings ma
 	if bindings == nil {
 		bindings = map[string]any{}
 	}
-	s.call("execution.start", map[string]any{"id": id, "handle": d.Handle, "revision": d.Revision, "runtime": runtime,
-		"workingDirectory": dir, "bindings": bindings}, &returned)
+	params := map[string]any{"id": id, "handle": d.Handle, "revision": d.Revision,
+		"workingDirectory": dir, "bindings": bindings}
+	if selector != nil {
+		params["runtime"] = *selector
+		record.Runtime = *selector
+	}
+	s.call("execution.start", params, &returned)
 	s.require(returned.ID == id, "start returned ID %q, want %q", returned.ID, id)
+	return
+}
+
+func (s *executionSession) admission(record *executionEvidence, cursor int) {
 	if s.err == nil {
 		*s.phase = "execution admission"
 		var admitted executionAdmission
-		s.err = s.bridge.event(s.ctx, cursor, "execution.admitted", id, &admitted)
+		s.err = s.bridge.event(s.ctx, cursor, "execution.admitted", record.ID, &admitted)
 		record.Admitted = s.err == nil
-		s.require(admitted == record.Source, "Run %s admitted a different source: %+v, want %+v", id, admitted, record.Source)
+		s.require(admitted == record.Source, "Run %s admitted a different source: %+v, want %+v", record.ID, admitted, record.Source)
 	}
-	return
 }
 
 func (s *executionSession) terminal(record *executionEvidence, cursor int, outcome, want string) {
 	if s.err != nil {
 		return
 	}
-	*s.phase = "execution terminal"
-	var terminal executionTerminal
-	if err := s.bridge.event(s.ctx, cursor, "execution.terminal", record.ID, &terminal); err != nil {
-		record.Terminal = &executionTerminal{Outcome: "incomplete", Raw: err.Error()}
-		s.err = err
+	terminal := s.observeTerminal(record, cursor)
+	if s.err != nil {
 		return
 	}
-	record.Terminal = &terminal
 	record.Result, s.err = checkExecutionResult(terminal, outcome, want)
 	provider := "native"
 	if record.Runtime == wireRuntime {
@@ -101,6 +115,35 @@ func (s *executionSession) terminal(record *executionEvidence, cursor int, outco
 	}
 	s.require(terminal.Runtime == record.Runtime && terminal.Provider == provider,
 		"Run %s used %q (%q), want %q (%q); output %q", record.ID, terminal.Runtime, terminal.Provider, record.Runtime, provider, terminal.Raw)
+}
+
+func (s *executionSession) observeTerminal(record *executionEvidence, cursor int) executionTerminal {
+	var terminal executionTerminal
+	if s.err != nil {
+		return terminal
+	}
+	*s.phase = "execution terminal"
+	if err := s.bridge.event(s.ctx, cursor, "execution.terminal", record.ID, &terminal); err != nil {
+		terminal = executionTerminal{Outcome: "incomplete", Raw: err.Error()}
+		s.err = err
+	}
+	record.Terminal = &terminal
+	return terminal
+}
+
+func (s *executionSession) observeOptionalAdmission(record *executionEvidence, cursor int) {
+	for _, event := range s.bridge.received.snapshot()[cursor:] {
+		if event.Event != "execution.admitted" || event.Session != record.ID {
+			continue
+		}
+		var admitted executionAdmission
+		if err := json.Unmarshal(event.Data, &admitted); err != nil {
+			s.err = err
+			return
+		}
+		s.require(!record.Admitted && admitted == record.Source, "Run %s had unexpected admission %+v", record.ID, admitted)
+		record.Admitted = true
+	}
 }
 
 func (s *executionSession) run(d observation, runtime, dir string, bindings map[string]any, want string) {

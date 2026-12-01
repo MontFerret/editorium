@@ -36,6 +36,7 @@ type result struct {
 	Cleanup                                                        map[string]string
 	ElapsedMS                                                      int64
 	Executions                                                     []*executionEvidence `json:",omitempty"`
+	Runtime                                                        *runtimeEvidence     `json:",omitempty"`
 }
 
 func Run(ctx context.Context, target Target, scenario Case) (evidence string, err error) {
@@ -127,16 +128,13 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 	}
 	var host *fixture
 	var config, app string
-	if scenario.wire {
-		app = filepath.Join(tmp, "application")
-		if e = os.Mkdir(app, 0700); e != nil {
-			return evidence, e
-		}
+	var binary string
+	if scenario.wire || scenario.runtime != nil {
 		fixtureName := "wire-host"
 		if runtime.GOOS == "windows" {
 			fixtureName += ".exe"
 		}
-		binary := filepath.Join(tmp, fixtureName)
+		binary = filepath.Join(tmp, fixtureName)
 		hostBuild := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-o", binary, ".")
 		hostBuild.Dir = filepath.Join(target.Root, "fixtures", "wire-host")
 		hostBuild.Env = append(os.Environ(), "GOWORK=off")
@@ -144,6 +142,12 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 			return evidence, fmt.Errorf("build Wire fixture: %w: %s", e, out)
 		}
 		if e = verifyModules(daemon, binary); e != nil {
+			return evidence, e
+		}
+	}
+	if scenario.wire {
+		app = filepath.Join(tmp, "application")
+		if e = os.Mkdir(app, 0700); e != nil {
 			return evidence, e
 		}
 		phase = "wire startup"
@@ -165,6 +169,12 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 		if e = os.WriteFile(config, data, 0600); e != nil {
 			return evidence, e
 		}
+	}
+	var runtimeFixtures *runtimeEnvironment
+	if scenario.runtime != nil {
+		r.Runtime = &runtimeEvidence{}
+		runtimeFixtures = &runtimeEnvironment{tmp: tmp, evidenceDir: evidence, binary: binary, evidence: r.Runtime}
+		defer runtimeFixtures.close(cleanup)
 	}
 	phase = "driver readiness"
 	listen, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -217,11 +227,24 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 	var language languageSession
 	defer func() {
 		cleanup("bridge", b.shutdown())
+		if r.Runtime != nil {
+			err = errors.Join(err, collectRuntimeCleanup(b.received.snapshot(), r.Executions, r.Runtime.LostRun))
+		}
 		if language.waitForExit != nil {
 			cleanup("workspace language server", language.waitForExit(18*time.Second))
 		}
 	}()
 	switch {
+	case scenario.runtime != nil:
+		s := runtimeSession{
+			executionSession: executionSession{ctx: ctx, bridge: b, workspace: workspace, phase: &phase},
+			fixtures:         runtimeFixtures,
+			runtime:          r.Runtime,
+		}
+		if err = scenario.runtime(&s); err != nil {
+			err = errors.Join(err, runtimeFixtures.releaseBarriers())
+		}
+		r.Executions = s.evidence
 	case scenario.execution != nil:
 		s := executionSession{ctx: ctx, bridge: b, host: host, workspace: workspace, application: app, config: config, phase: &phase}
 		if err = scenario.execution(&s); err != nil && host != nil {

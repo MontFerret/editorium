@@ -26,8 +26,9 @@ class NativeDriverTest : HeavyPlatformTestCase() {
             val root = requireNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(content))
             PsiTestUtil.addContentRoot(module, root)
         }
-        val documents = if (domain in setOf("language", "execution")) NativeLanguageDriver(project) else null
-        val debug = if (domain != "language") NativeDebugDriver(project) else null
+        val runtime = domain == "runtime"
+        val documents = if (domain in setOf("language", "execution", "runtime")) NativeLanguageDriver(project) else null
+        val debug = if (domain != "language") NativeDebugDriver(project, runtime) else null
         val socket = Socket()
         val execution = AtomicReference<NativeExecutionDriver>()
         val worker = CompletableFuture.runAsync {
@@ -51,12 +52,15 @@ class NativeDriverTest : HeavyPlatformTestCase() {
                     socket.close()
                 }
             }
-            val run = if (domain == "execution") NativeExecutionDriver(project, requireNotNull(documents), emit) else null
+            val run = if (domain == "execution" || runtime) NativeExecutionDriver(project, requireNotNull(documents), emit) {
+                requireNotNull(debug).selection
+            } else null
             execution.set(run)
             val debugOps = listOf("open", "configure", "discover", "select", "breakpoint", "launch", "locals", "stop", "shutdown")
             val operations = when (domain) {
                 "language" -> requireNotNull(documents).operations
-                "execution" -> debugOps + requireNotNull(documents).operations.filter { it.startsWith("document.") } + NativeExecutionDriver.operations
+                "execution", "runtime" -> debugOps + requireNotNull(documents).operations.filter { it.startsWith("document.") } +
+                    NativeExecutionDriver.operations + if (runtime) listOf("runtime.reload", "runtime.processes") else emptyList()
                 else -> debugOps
             }
             send(mapOf("token" to System.getenv("EDITORIUM_TOKEN"), "protocol" to 1, "editor" to "jetbrains",

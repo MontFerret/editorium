@@ -32,20 +32,30 @@ export class Workbench {
   }
 
   async catalog() {
+    const catalog = await this.runtimeCatalog();
+    return { default: catalog.default, entries: catalog.entries };
+  }
+
+  async runtimeCatalog() {
     await vscode.commands.executeCommand('ferret.selectRuntime');
     const widget = this.page.locator('.quick-input-widget:visible');
     await widget.locator('.quick-input-title').filter({ hasText: 'Ferret: Select Runtime' }).waitFor();
+    const provider = widget.locator('.quick-input-list-label-meta').filter({ hasText: /\S/ });
+    const diagnostic = widget.locator('input[placeholder]:not([placeholder=""]):not([placeholder^="Loading runtime catalog"]):not([placeholder^="Choose a runtime for future launches"])');
+    await provider.or(diagnostic).first().waitFor();
     const rows = widget.locator('.monaco-list-row');
-    // An unresolved saved entry has no provider detail.
-    await rows.locator('.quick-input-list-label-meta').filter({ hasText: /\S/ }).first().waitFor();
-    const names = [];
+    const entries = [];
+    const saved = [];
     let defaultName = '';
     for (const row of await rows.all()) {
       const name = await row.locator('.label-name').first().innerText();
-      if (name === 'Daemon default') defaultName = await row.locator('.label-description').innerText();
-      else names.push({ name, provider: await row.locator('.quick-input-list-label-meta').innerText() });
+      const description = (await row.locator('.label-description').allInnerTexts()).join('');
+      const provider = (await row.locator('.quick-input-list-label-meta').allInnerTexts()).join('');
+      if (name === 'Daemon default') defaultName = description;
+      else if (provider) entries.push({ name, provider });
+      else saved.push({ name, description });
     }
-    return { default: defaultName, entries: names };
+    return { default: defaultName, entries, saved, diagnostic: await widget.getByRole('combobox').getAttribute('placeholder') };
   }
 
   async select(name: string) {
@@ -53,7 +63,7 @@ export class Workbench {
     const rows = widget.locator('.monaco-list-row');
     const targets: Locator[] = [];
     for (const row of await rows.all()) {
-      if (await row.locator('.label-name').first().innerText() === name) targets.push(row);
+      if (await row.locator('.label-name').first().innerText() === (name || 'Daemon default')) targets.push(row);
     }
     if (targets.length !== 1) throw new Error('Runtime picker matches for ' + name + ': ' + targets.length);
     await targets[0]!.click();
@@ -62,7 +72,28 @@ export class Workbench {
     const active = widget.locator('.monaco-list-row.focused');
     const observed = await active.locator('.label-name').first().innerText();
     await this.page.keyboard.press('Escape');
-    return { name: observed };
+    return { name: observed === 'Daemon default' ? '' : observed };
+  }
+
+  async reloadRuntimes() {
+    const before = this.page.locator('.notifications-toasts .notification-list-item-message');
+    const busy = before.filter({ hasText: 'Wait for Ferret Run and Debug launches to finish before reloading runtimes.' });
+    await vscode.commands.executeCommand('ferret.reloadRuntimes');
+    // The notification is sent asynchronously by the registered command.
+    const catalog = await this.runtimeCatalog();
+    if (!catalog.default && /reload runtimes/i.test(catalog.diagnostic ?? '') &&
+      !/invalid runtime configuration/i.test(catalog.diagnostic ?? '')) {
+      await busy.waitFor();
+      return { outcome: 'blocked', diagnostic: await busy.innerText(), catalog };
+    }
+    return { outcome: catalog.default ? 'ready' : 'failed', diagnostic: catalog.diagnostic, catalog };
+  }
+
+  async debugFailure() {
+    const message = this.page.locator('.notifications-toasts .notification-list-item-message')
+      .filter({ hasText: /reload runtimes|runtime.*unavailable/i }).last();
+    await message.waitFor();
+    return message.innerText();
   }
 
   async locals() {

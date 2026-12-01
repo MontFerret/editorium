@@ -2,6 +2,7 @@ package org.ferretlang.jetbrains.conformance
 
 import com.google.gson.JsonObject
 import com.intellij.execution.executors.DefaultDebugExecutor
+import com.intellij.execution.impl.ConsoleViewImpl
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder
 import com.intellij.execution.runners.ProgramRunner
 import com.intellij.execution.ui.RunContentDescriptor
@@ -14,6 +15,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.XDebuggerManager
 import com.intellij.xdebugger.XDebuggerUtil
@@ -24,6 +26,7 @@ import com.intellij.xdebugger.impl.XDebugSessionImpl
 import com.intellij.xdebugger.impl.XDebuggerUtilImpl
 import org.ferretlang.jetbrains.daemon.FerretdBinary
 import org.ferretlang.jetbrains.debugger.*
+import org.ferretlang.jetbrains.run.FerretRunConfiguration
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -31,10 +34,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.select
 
-internal class NativeDebugDriver(private val project: Project) {
+internal class NativeDebugDriver(private val project: Project, private val runtimeCases: Boolean = false) {
     private val executor = DefaultDebugExecutor.getDebugExecutorInstance()
     private val manager get() = XDebuggerManager.getInstance(project)
     private val runtime = NativeRuntimeSelection(project)
+    val selection get() = runtime.configuration.runtimeName
+    private val processes = mutableMapOf<ProcessHandle, List<String>>()
     private var source: VirtualFile? = null
     private var breakpoint: XLineBreakpoint<XBreakpointProperties<*>>? = null
     private var descriptor: RunContentDescriptor? = null
@@ -55,16 +60,34 @@ internal class NativeDebugDriver(private val project: Project) {
                 mapOf("path" to FileEditorManager.getInstance(project).selectedFiles.single().path, "workspace" to project.basePath)
             }
             "configure" -> onEdt { runtime.configure(Path.of(p["path"].asString)); emptyMap<String, Any>() }
-            "discover" -> onEdt { runtime.catalog() }
+            "discover" -> onEdt { runtime.catalog(runtimeCases) }
+            "runtime.reload" -> onEdt { runtime.reload() }
+            "runtime.processes" -> {
+                for ((process, command) in observeDaemonChildren(FerretdBinary.installed().resolve())) {
+                    if (process.isAlive) processes[process] = checkNotNull(command) { "Missing argv for ${process.pid()}" }
+                }
+                p["waitForExit"]?.asLong?.let { pid ->
+                    processes.keys.single { it.pid() == pid }.onExit().get(12, TimeUnit.SECONDS)
+                }
+                processes.map { (process, command) ->
+                    val flag = command.indexOf("--runtime-config")
+                    mapOf("pid" to process.pid(), "alive" to process.isAlive, "mode" to command.first(),
+                        "config" to if (flag < 0) "" else command[flag + 1])
+                }
+            }
             "select" -> onEdt { runtime.select(p["name"].asString) }
             "breakpoint" -> onEdt {
                 val type = XDebuggerUtil.getInstance().findBreakpointType(FerretBreakpointType::class.java)
                 WriteCommandAction.runWriteCommandAction(project) {
+                    breakpoint?.let(manager.breakpointManager::removeBreakpoint)
                     breakpoint = manager.breakpointManager.addLineBreakpoint(type, requireNotNull(source).url, p["line"].asInt, null)
                 }
                 emptyMap<String, Any>()
             }
             "launch" -> {
+                if (p["probe"]?.asBoolean == true) return onEdt {
+                    probe(p["id"].asString, p["path"].asString)
+                }
                 val position = onEdt { launch() }
                 val child = observeAdapterProcess(FerretdBinary.installed().resolve(), requireNotNull(runtime.path))
                 adapter = child
@@ -110,13 +133,12 @@ internal class NativeDebugDriver(private val project: Project) {
     }
 
     private fun launch(): Map<String, Any> {
-        val started = CompletableFuture<RunContentDescriptor>()
-        val environment = ExecutionEnvironmentBuilder.create(executor, runtime.configuration).build(object : ProgramRunner.Callback {
-            override fun processStarted(descriptor: RunContentDescriptor) { started.complete(descriptor) }
-            override fun processNotStarted(error: Throwable?) { started.completeExceptionally(error ?: IllegalStateException("Launch failed")) }
-        })
-        environment.runner.execute(environment)
-        await("Debug executor startup") { started.isDone }
+        descriptor?.let { content ->
+            check(content.processHandler?.isProcessTerminated == true)
+            disposeContent(content)
+            descriptor = null
+        }
+        val started = start(runtime.configuration)
         val content = started.get().also { descriptor = it }
         await("breakpoint stop and selected frame") {
             manager.debugSessions.any { it.debugProcess.processHandler === content.processHandler && it.isSuspended && it.currentStackFrame != null }
@@ -131,6 +153,56 @@ internal class NativeDebugDriver(private val project: Project) {
         return mapOf("frame" to "top-" + stop.generation, "generation" to stop.generation, "reason" to stop.reason,
             "verified" to (active.getBreakpointPresentation(bp)?.icon == XDebuggerUtilImpl.getVerifiedIcon(bp)),
             "position" to mapOf("path" to pos.file.path, "line" to pos.line))
+    }
+
+    private fun start(configuration: FerretRunConfiguration): CompletableFuture<RunContentDescriptor> {
+        val started = CompletableFuture<RunContentDescriptor>()
+        val environment = ExecutionEnvironmentBuilder.create(executor, configuration).build(object : ProgramRunner.Callback {
+            override fun processStarted(descriptor: RunContentDescriptor) { started.complete(descriptor) }
+            override fun processNotStarted(error: Throwable?) { started.completeExceptionally(error ?: IllegalStateException("Launch failed")) }
+        })
+        try {
+            val rejection = NativeLaunchRejection()
+            LoggedErrorProcessor.executeWith<RuntimeException>(rejection) { environment.runner.execute(environment) }
+            rejection.cause?.let { started.completeExceptionally(it) }
+        } catch (error: com.intellij.execution.ExecutionException) {
+            started.completeExceptionally(error)
+        }
+        await("Debug executor startup") { started.isDone }
+        return started
+    }
+
+    private fun probe(id: String, path: String): Map<String, Any> {
+        val configuration = (runtime.configuration.clone() as FerretRunConfiguration).apply {
+            name = id
+            sourcePath = path
+        }
+        val started = start(configuration)
+        val content = try { started.get() } catch (error: java.util.concurrent.ExecutionException) {
+            return mapOf("outcome" to "rejected", "diagnostic" to requireNotNull(error.cause).stackTraceToString())
+        }
+        val handler = checkNotNull(content.processHandler)
+        try {
+            await("Debug probe termination or unexpected stop") {
+                handler.isProcessTerminated || manager.debugSessions.any {
+                    it.debugProcess.processHandler === handler && it.isSuspended
+                }
+            }
+            val console = content.executionConsole as ConsoleViewImpl
+            console.component
+            console.flushDeferredText()
+            val code = handler.exitCode
+            return mapOf("outcome" to if (code == null || code == 0) "started" else "failed", "diagnostic" to console.text)
+        } finally {
+            if (!handler.isProcessTerminated) handler.destroyProcess()
+            await("Debug probe cleanup") { handler.isProcessTerminated }
+            disposeContent(content)
+        }
+    }
+
+    private fun disposeContent(content: RunContentDescriptor) {
+        RunContentManager.getInstance(project).removeRunContent(executor, content)
+        Disposer.dispose(content)
     }
 
     private fun children(container: XValueContainer): XValueChildrenList {
@@ -162,8 +234,7 @@ internal class NativeDebugDriver(private val project: Project) {
                 val handler = content.processHandler
                 if (handler != null && !handler.isProcessTerminated) handler.destroyProcess()
                 await("native cleanup") { handler == null || handler.isProcessTerminated }
-                RunContentManager.getInstance(project).removeRunContent(executor, content)
-                Disposer.dispose(content)
+                disposeContent(content)
             }
         } finally {
             breakpoint?.let { bp -> WriteCommandAction.runWriteCommandAction(project) { manager.breakpointManager.removeBreakpoint(bp) } }
