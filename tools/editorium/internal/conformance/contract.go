@@ -2,14 +2,9 @@ package conformance
 
 import (
 	"encoding/json"
-	"strings"
 )
 
 const CaseID = "debugger.wire.breakpoint-inspection"
-
-func Matches(filter string) bool {
-	return filter == "" || CaseID == filter || strings.HasPrefix(CaseID, filter+".")
-}
 
 var operations = []string{"open", "configure", "discover", "select", "breakpoint", "launch", "locals", "stop", "shutdown"}
 

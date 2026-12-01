@@ -32,19 +32,21 @@ func TestEditorConformance(t *testing.T) {
 	lifetime, stop := signal.NotifyContext(t.Context(), os.Interrupt)
 	defer stop()
 	for _, editor := range strings.Split(os.Getenv("EDITORIUM_TEST_EDITORS"), ",") {
-		t.Run(conformance.CaseID+"/"+editor, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(lifetime, 8*time.Minute)
-			defer cancel()
-			target := conformance.Target{Root: root, Editor: editor, DaemonVersion: version, Revision: strings.TrimSpace(revision)}
-			target.Prepare = func(ctx context.Context, tmp string) (conformance.Host, error) {
-				return prepareConformanceEditor(ctx, root, editor, tmp)
-			}
-			evidence, err := conformance.Run(ctx, target)
-			t.Log("evidence:", evidence)
-			if err != nil {
-				t.Fatal(err)
-			}
-		})
+		for _, scenario := range conformance.Select(os.Getenv("CASE")) {
+			t.Run(scenario.ID+"/"+editor, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(lifetime, 8*time.Minute)
+				defer cancel()
+				target := conformance.Target{Root: root, Editor: editor, DaemonVersion: version, Revision: strings.TrimSpace(revision)}
+				target.Prepare = func(ctx context.Context, tmp string) (conformance.Host, error) {
+					return prepareConformanceEditor(ctx, root, editor, tmp)
+				}
+				evidence, err := conformance.Run(ctx, target, scenario)
+				t.Log("evidence:", evidence)
+				if err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
 	}
 }
 

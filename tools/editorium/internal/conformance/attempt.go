@@ -37,7 +37,7 @@ type result struct {
 	ElapsedMS                                                      int64
 }
 
-func Run(ctx context.Context, target Target) (evidence string, err error) {
+func Run(ctx context.Context, target Target, scenario Case) (evidence string, err error) {
 	base := filepath.Join(target.Root, ".dist", "conformance")
 	if err = os.MkdirAll(base, 0700); err != nil {
 		return "", err
@@ -46,8 +46,8 @@ func Run(ctx context.Context, target Target) (evidence string, err error) {
 	if err != nil {
 		return "", err
 	}
-	r := result{Case: CaseID, Editor: target.Editor, DaemonVersion: target.DaemonVersion, Revision: target.Revision, Platform: runtime.GOOS + "/" + runtime.GOARCH, Evidence: evidence}
-	r.Contracts = []string{"runtime.discover", "runtime.select-named", "debugger.breakpoint", "debugger.frames", "debugger.locals", "debugger.lifecycle"}
+	r := result{Case: scenario.ID, Editor: target.Editor, DaemonVersion: target.DaemonVersion, Revision: target.Revision, Platform: runtime.GOOS + "/" + runtime.GOARCH, Evidence: evidence}
+	r.Contracts = scenario.contracts
 	r.Cleanup = make(map[string]string)
 	cleanup := func(resource string, problem error) {
 		if problem == nil {
@@ -85,70 +85,85 @@ func Run(ctx context.Context, target Target) (evidence string, err error) {
 		return evidence, e
 	}
 	workspace := filepath.Join(tmp, "workspace")
-	app := filepath.Join(tmp, "application")
-	for _, dir := range []string{workspace, app} {
-		if err = os.Mkdir(dir, 0700); err != nil {
+	if e = os.Mkdir(workspace, 0700); e != nil {
+		return evidence, e
+	}
+	fixtureRoot := filepath.Join(target.Root, "fixtures", "conformance")
+	for _, file := range scenario.files {
+		data, err := os.ReadFile(filepath.Join(fixtureRoot, file))
+		if err != nil {
 			return evidence, err
 		}
-	}
-	fixtureName := "wire-host"
-	if runtime.GOOS == "windows" {
-		fixtureName += ".exe"
-	}
-	binary := filepath.Join(tmp, fixtureName)
-	hostBuild := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-o", binary, ".")
-	hostBuild.Dir = filepath.Join(target.Root, "fixtures", "wire-host")
-	hostBuild.Env = append(os.Environ(), "GOWORK=off")
-	if out, e := hostBuild.CombinedOutput(); e != nil {
-		return evidence, fmt.Errorf("build Wire fixture: %w: %s", e, out)
+		dest := filepath.Join(workspace, file)
+		if err = os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			return evidence, err
+		}
+		if err = os.WriteFile(dest, data, 0600); err != nil {
+			return evidence, err
+		}
 	}
 	native, e := target.Prepare(ctx, tmp)
 	if e != nil {
 		return evidence, e
 	}
 	cmd, daemon := native.Command, native.Daemon
-	if e = verifyModules(daemon, binary); e != nil {
-		return evidence, e
-	}
-	file := "breakpoint-inspection.fql"
-	contents, e := os.ReadFile(filepath.Join(target.Root, "fixtures", "conformance", file))
-	if e != nil {
-		return evidence, e
-	}
-	if e = os.WriteFile(filepath.Join(workspace, file), contents, 0600); e != nil {
-		return evidence, e
-	}
 	logs := make([]*os.File, 0, 3)
 	defer func() {
 		for _, f := range logs {
 			err = errors.Join(err, f.Close())
 		}
 	}()
-	for _, name := range []string{"wire", "editor", "bridge"} {
+	names := []string{"editor", "bridge"}
+	if scenario.language == nil {
+		names = append(names, "wire")
+	}
+	for _, name := range names {
 		f, e := os.Create(filepath.Join(evidence, name+".log"))
 		if e != nil {
 			return evidence, e
 		}
 		logs = append(logs, f)
 	}
-	phase = "wire startup"
-	host, e := startFixture(binary, app, logs[0])
-	if e != nil {
-		return evidence, e
-	}
-	defer func() { cleanup(fmt.Sprintf("Wire host %d", host.child.cmd.Process.Pid), host.close()) }()
-	ready, e := host.wait(ctx, "ready", 0, "")
-	if e != nil {
-		return evidence, e
-	}
-	host.endpoint = ready.Endpoint
-	config := filepath.Join(workspace, "runtimes.json")
-	data, e := json.Marshal(map[string]any{"defaultRuntime": "local", "runtimes": []any{map[string]any{"name": "App", "provider": "wire", "endpoint": host.endpoint, "insecure": true}}})
-	if e != nil {
-		return evidence, e
-	}
-	if e = os.WriteFile(config, data, 0600); e != nil {
-		return evidence, e
+	var host *fixture
+	var config string
+	if scenario.language == nil {
+		app := filepath.Join(tmp, "application")
+		if e = os.Mkdir(app, 0700); e != nil {
+			return evidence, e
+		}
+		fixtureName := "wire-host"
+		if runtime.GOOS == "windows" {
+			fixtureName += ".exe"
+		}
+		binary := filepath.Join(tmp, fixtureName)
+		hostBuild := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-o", binary, ".")
+		hostBuild.Dir = filepath.Join(target.Root, "fixtures", "wire-host")
+		hostBuild.Env = append(os.Environ(), "GOWORK=off")
+		if out, e := hostBuild.CombinedOutput(); e != nil {
+			return evidence, fmt.Errorf("build Wire fixture: %w: %s", e, out)
+		}
+		if e = verifyModules(daemon, binary); e != nil {
+			return evidence, e
+		}
+		phase = "wire startup"
+		host, e = startFixture(binary, app, logs[2])
+		if e != nil {
+			return evidence, e
+		}
+		defer func() { cleanup(fmt.Sprintf("Wire host %d", host.child.cmd.Process.Pid), host.close()) }()
+		ready, e := host.wait(ctx, "ready", 0, "")
+		if e != nil {
+			return evidence, e
+		}
+		host.endpoint = ready.Endpoint
+		config = filepath.Join(workspace, "runtimes.json")
+		data, e := json.Marshal(map[string]any{"defaultRuntime": "local", "runtimes": []any{map[string]any{"name": "App", "provider": "wire", "endpoint": host.endpoint, "insecure": true}}})
+		if e != nil {
+			return evidence, e
+		}
+		if e = os.WriteFile(config, data, 0600); e != nil {
+			return evidence, e
+		}
 	}
 	phase = "driver readiness"
 	listen, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -161,9 +176,9 @@ func Run(ctx context.Context, target Target) (evidence string, err error) {
 		return evidence, e
 	}
 	secret := hex.EncodeToString(token)
-	cmd.Env = append(cmd.Environ(), "EDITORIUM_BRIDGE="+listen.Addr().String(), "EDITORIUM_TOKEN="+secret, "EDITORIUM_WORKSPACE="+workspace, "EDITORIUM_EVIDENCE="+evidence, "FERRETD_TEST_PATH="+daemon)
-	cmd.Stdout = logs[1]
-	cmd.Stderr = logs[1]
+	cmd.Env = append(cmd.Environ(), "EDITORIUM_CASE="+scenario.ID, "EDITORIUM_BRIDGE="+listen.Addr().String(), "EDITORIUM_TOKEN="+secret, "EDITORIUM_WORKSPACE="+workspace, "EDITORIUM_EVIDENCE="+evidence, "FERRETD_TEST_PATH="+daemon)
+	cmd.Stdout = logs[0]
+	cmd.Stderr = logs[0]
 	editor, e := startChild(cmd)
 	if e != nil {
 		return evidence, e
@@ -193,13 +208,24 @@ func Run(ctx context.Context, target Target) (evidence string, err error) {
 		return evidence, errors.Join(e, context.Cause(ctx))
 	}
 	defer conn.Close()
-	b, version, e := acceptDriver(conn, secret, target.Editor, logs[2])
+	b, version, e := acceptDriver(conn, secret, target.Editor, logs[1], scenario.operations)
 	r.EditorVersion = version
 	if e != nil {
 		return evidence, e
 	}
-	defer func() { cleanup("bridge", b.shutdown()) }()
-	err = breakpointInspection(ctx, b, host, workspace, config, &phase)
+	var language languageSession
+	defer func() {
+		cleanup("bridge", b.shutdown())
+		if language.waitForExit != nil {
+			cleanup("workspace language server", language.waitForExit(18*time.Second))
+		}
+	}()
+	if scenario.language == nil {
+		err = breakpointInspection(ctx, b, host, workspace, config, &phase)
+	} else {
+		language = languageSession{ctx: ctx, bridge: b, workspace: workspace, fixtureRoot: fixtureRoot, phase: &phase}
+		err = scenario.language(&language)
+	}
 	if err == nil {
 		phase = "cleanup"
 	}

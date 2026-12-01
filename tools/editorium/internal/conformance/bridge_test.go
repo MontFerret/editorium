@@ -79,7 +79,7 @@ func TestMissingRequiredOperationFailsHandshake(t *testing.T) {
 			enc.Encode(map[string]any{"id": req.ID, "result": nil})
 		}
 	}()
-	_, _, err := acceptDriver(runner, "fixture", "test", io.Discard)
+	_, _, err := acceptDriver(runner, "fixture", "test", io.Discard, operations)
 	if err == nil || !strings.Contains(err.Error(), "required driver operation missing: open") {
 		t.Fatal(err)
 	}

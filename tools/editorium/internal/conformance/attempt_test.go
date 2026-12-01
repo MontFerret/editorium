@@ -40,7 +40,7 @@ func TestFailedAssertionCleansUpAttempt(t *testing.T) {
 	}}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	evidence, err := Run(ctx, target)
+	evidence, err := Run(ctx, target, Select(CaseID)[0])
 	if err == nil || !strings.Contains(err.Error(), "wrong.fql") {
 		t.Fatalf("expected the failed open assertion: %v", err)
 	}
