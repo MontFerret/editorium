@@ -35,6 +35,7 @@ type result struct {
 	Contracts                                                      []string
 	Cleanup                                                        map[string]string
 	ElapsedMS                                                      int64
+	Executions                                                     []*executionEvidence `json:",omitempty"`
 }
 
 func Run(ctx context.Context, target Target, scenario Case) (evidence string, err error) {
@@ -114,7 +115,7 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 		}
 	}()
 	names := []string{"editor", "bridge"}
-	if scenario.language == nil {
+	if scenario.wire {
 		names = append(names, "wire")
 	}
 	for _, name := range names {
@@ -125,9 +126,9 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 		logs = append(logs, f)
 	}
 	var host *fixture
-	var config string
-	if scenario.language == nil {
-		app := filepath.Join(tmp, "application")
+	var config, app string
+	if scenario.wire {
+		app = filepath.Join(tmp, "application")
 		if e = os.Mkdir(app, 0700); e != nil {
 			return evidence, e
 		}
@@ -220,11 +221,20 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 			cleanup("workspace language server", language.waitForExit(18*time.Second))
 		}
 	}()
-	if scenario.language == nil {
-		err = breakpointInspection(ctx, b, host, workspace, config, &phase)
-	} else {
+	switch {
+	case scenario.execution != nil:
+		s := executionSession{ctx: ctx, bridge: b, host: host, workspace: workspace, application: app, config: config, phase: &phase}
+		if err = scenario.execution(&s); err != nil && host != nil {
+			// Assertions have stopped. Allow bounded editor-owned cleanup of a held request.
+			b.trace("Wire cleanup: release all barriers\n")
+			err = errors.Join(err, host.control("releaseAll", ""))
+		}
+		r.Executions = s.evidence
+	case scenario.language != nil:
 		language = languageSession{ctx: ctx, bridge: b, workspace: workspace, fixtureRoot: fixtureRoot, phase: &phase}
 		err = scenario.language(&language)
+	default:
+		err = breakpointInspection(ctx, b, host, workspace, config, &phase, nil)
 	}
 	if err == nil {
 		phase = "cleanup"

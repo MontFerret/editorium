@@ -1,0 +1,1 @@
+RETURN DEMO::IDENTITY({text: @text, number: @number, flag: @flag, nothing: @nothing, array: @array, object: @object, emptyArray: @emptyArray, emptyObject: @emptyObject, numericString: @numericString})

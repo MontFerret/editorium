@@ -143,10 +143,7 @@ internal class NativeLanguageDriver(
         }
         return edt {
             val handle = p["handle"].asString
-            val file = requireNotNull(opened[handle])
-            check(files.isFileOpen(file))
-            val d = requireNotNull(documents.getDocument(file))
-            check(d.modificationStamp.toString() == p["revision"].asString) { "Stale document revision" }
+            val (file, d) = document(p)
             val editor = requireNotNull(files.openTextEditor(OpenFileDescriptor(project, file), true))
             val details =
                 when (method) {
@@ -186,6 +183,19 @@ internal class NativeLanguageDriver(
                 }
             snapshot(handle, file, d) + details
         }
+    }
+
+    fun read(p: JsonObject): Map<String, Any> = edt {
+        val (file, doc) = document(p)
+        snapshot(p["handle"].asString, file, doc)
+    }
+
+    private fun document(p: JsonObject): Pair<VirtualFile, Document> {
+        val file = requireNotNull(opened[p["handle"].asString])
+        check(files.isFileOpen(file))
+        val doc = requireNotNull(documents.getDocument(file))
+        check(doc.modificationStamp.toString() == p["revision"].asString) { "Stale document revision" }
+        return file to doc
     }
 
     private fun diagnostics(editor: Editor, file: VirtualFile): Map<String, Any> {

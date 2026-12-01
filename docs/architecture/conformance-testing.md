@@ -11,6 +11,9 @@ make test SUITE=conformance CASE=language
 make test vscode SUITE=conformance CASE=language
 make test jetbrains SUITE=conformance CASE=language.diagnostics
 make test SUITE=conformance CASE=debugger
+make test SUITE=conformance CASE=execution
+make test vscode SUITE=conformance CASE=execution
+make test jetbrains SUITE=conformance CASE=execution.cancel
 make test SUITE=conformance
 ```
 
@@ -59,15 +62,15 @@ The IDs below identify the 44 behavioral contracts. Each linked test points to t
 
 | Contract and expected observation | VS Code evidence | JetBrains evidence | Shared testing decision |
 | --- | --- | --- | --- |
-| `execution.local` — Run shows the result of the saved local query | Editor [Run and output on local][v-directory] | Editor [explicit local Run][j-hosted-run] | Share result and terminal outcome. |
-| `execution.wire` — a function supplied by the external application executes | Editor [hosted Run and surviving bindings][v-survivors] | Editor [hosted Run console][j-hosted-run] | Share, with fixture evidence for the owning connection. |
-| `execution.bindings` — JSON parameters retain names and value types | Component [resource settings and literal toJSON][v-bind] | Editor [typed object in console][j-hosted-run], Component [all parameter types][j-bind] | Share nested values, null, false, and numeric/string distinction through Run. |
-| `execution.working-directory` — source resolves in the compilation workspace and file reads use the runtime root | Editor [two workspace roots, local and Wire overrides][v-directory] | Component [application and override markers][j-directory] | Share separate marker contents, blank override, and verbatim Wire input. Keep host-specific path rejection native. |
-| `execution.result` — output and completion distinguish JSON null, absent output, and a typed value | Component [real execution and captured feedback][v-errors], Unit [empty output][v-empty] | Editor [console JSON][j-hosted-run], Unit [empty and literal null][j-empty] | Share observed content, presence, and outcome. Preserve raw output alongside parsed JSON. |
-| `execution.compile-failure` — invalid source yields a compilation error with a source location | Component [rejected compile and feedback][v-errors] | Component [syntax and workspace errors][j-errors] | Supplement with native Run and its user-visible diagnostic on both editors. |
-| `execution.runtime-failure` — a valid program that fails reports a failed Run and diagnostic | Component [missing bindings and ranges][v-errors] | Component [runtime and missing-parameter errors][j-errors] | Share failure and source identity. Keep console styling and error widgets native. |
-| `execution.cancel` — stopping an admitted Run ends its work and releases its binding | Editor [Stop while compile is held][v-stop-run] | Component [cancel blocked Run and release][j-stop-run] | Share with a fixture barrier. Cover Stop during startup separately from Stop after execution begins. |
-| `execution.isolation` — stopping one admitted operation leaves its sibling usable | Editor [concurrent Run and Debug][v-survivors] | Component [independent Run and Debug][j-stop-run], Editor [independent XDebugger sessions][j-sessions] | Share sibling progress and cleanup. Same-file admission has different evidence below. |
+| `execution.local` — Run shows the result of the saved local query | Editor [Run and output on local][v-directory] | Editor [explicit local Run][j-hosted-run] | Shared in `execution.local`. Verify Run after a live edit and the subsequent reuse of the file. |
+| `execution.wire` — a function supplied by the external application executes | Editor [hosted Run and surviving bindings][v-survivors] | Editor [hosted Run console][j-hosted-run] | Shared in `execution.wire`. Match compile, Run invocation, and release to one Wire connection. |
+| `execution.bindings` — JSON parameters retain names and value types | Component [resource settings and literal toJSON][v-bind] | Editor [typed object in console][j-hosted-run], Component [all parameter types][j-bind] | Shared in `execution.bindings` on both runtimes, including nested values, null, false, and the numeric/string distinction. |
+| `execution.working-directory` — source resolves in the compilation workspace and file reads use the runtime root | Editor [two workspace roots, local and Wire overrides][v-directory] | Component [application and override markers][j-directory] | Shared in `execution.working-directory`. Keep host-specific path rejection native. |
+| `execution.result` — output and completion distinguish JSON null, absent output, and a typed value | Component [real execution and captured feedback][v-errors], Unit [empty output][v-empty] | Editor [console JSON][j-hosted-run], Unit [empty and literal null][j-empty] | Shared in `execution.result`. The pinned runtime's no-return program yields literal null. The empty-output boundary retains native coverage. |
+| `execution.compile-failure` — invalid source yields a compilation error with a source location | Component [rejected compile and feedback][v-errors] | Component [syntax and workspace errors][j-errors] | Shared in `execution.compile-failure`. Check the local diagnostic location and independent Wire release on failed compilation. |
+| `execution.runtime-failure` — a valid program that fails reports a failed Run and diagnostic | Component [missing bindings and ranges][v-errors] | Component [runtime and missing-parameter errors][j-errors] | Shared in `execution.runtime-failure`. Keep console styling and error widgets native. |
+| `execution.cancel` — stopping an admitted Run ends its work and releases its binding | Editor [Stop while compile is held][v-stop-run] | Component [cancel blocked Run and release][j-stop-run] | Shared in `execution.cancel.startup` and `execution.cancel.active` with distinct fixture barriers and release evidence. |
+| `execution.isolation` — stopping one admitted operation leaves its sibling usable | Editor [concurrent Run and Debug][v-survivors] | Component [independent Run and Debug][j-stop-run], Editor [independent XDebugger sessions][j-sessions] | Shared in `execution.isolation.run-debug` and `execution.isolation.run-run`. Same-file admission remains native. |
 
 ### Runtime management
 
@@ -128,7 +131,7 @@ The runner and shared scenarios live in `tools/editorium/internal/conformance` i
 
 | Approach | Benefit | Cost and decision |
 | --- | --- | --- |
-| Shared Go scenarios driving native test hosts | One owner for expected behavior, fixture barriers, concurrency, deadlines, cleanup, and results. Each driver performs small native operations and reports what happened. | A small control channel and two harness entry points are needed. Both milestones use this approach. |
+| Shared Go scenarios driving native test hosts | One owner for expected behavior, fixture barriers, concurrency, deadlines, cleanup, and results. Each driver performs small native operations and reports what happened. | A small control channel and two harness entry points are needed. The debugger, language, and execution cases use this approach. |
 | Declarative scenarios interpreted in Mocha and JUnit | A shared file of inputs and expected outputs is sufficient for simple, independent queries. Each editor can run entirely in its familiar framework. | A pending page, step, release barrier, and sibling Run would require two implementations of event matching, cancellation and branching. Keep fixtures declarative and write scenario control flow once in Go. |
 
 **Implemented transport.** The native harness connects to an ephemeral Go loopback listener. Its first JSON line authenticates a random per-attempt token and declares the editor/build, protocol version, and supported operations. Only a compatible driver can run the case. Subsequent newline-delimited JSON messages carry a request ID and result or error, or an independent event with a session handle. The token is excluded from the bridge trace.
@@ -147,7 +150,8 @@ The table describes which layer owns each editor gesture.
 | Runtime | Apply a runtime configuration, open or refresh discovery, observe catalog entries, and select one by exact identity for this launch. Return the name, provider, default and selection as the editor exposes them. |
 | Debug and inspection | Set a source breakpoint, start Debug, observe binding, suspension, selected frame/source, and terminal state. Read Locals through that frame and stop the specific session. Return handles and observed values. Keep child-exit and Wire-release evidence independently sourced. |
 | Events and evidence | Establish an event cursor, await observations after it, cancel a pending operation, and collect logs, relevant native output/model snapshots, and process evidence on failure. |
-| Language and future Run | The language operations are implemented below. A future Run case can exercise native launch, output and terminal outcome. |
+| Language | Open and edit native documents, observe language-server state and editor features, and exercise recovery. |
+| Run | Start from a document handle and revision with the runtime, JSON bindings, and working directory. Observe admission, native output, diagnostics, and the terminal outcome using a Run ID. Stop that specific Run. |
 | Later debugger | Navigate/select frames, continue/step, evaluate, add a watch, expand children, request more, abandon a pending inspection. Some editors expose independent named/indexed views or continuation nodes. Capability policy determines the applicable assertions. |
 
 **Data.** Identify a saved document by workspace root and relative path segments, with its original URI retained for evidence. Convert editor positions at the boundary to zero-based lines and UTF-16 columns and use end-exclusive ranges. Preserve URI scheme and root identity. Never match by basename, fold case indiscriminately, or normalize runtime-host directory strings using the editor host's path rules. An unavailable location, count, or type stays absent. Keep original diagnostic text, severity, code, range, and document revision when available. Preserve a variable's name, display text, optional type, expandability, and any supplied named/indexed counts. Distinguish a continuation from a child and an unknown count from zero. Use opaque handles for runs, debug sessions, frames, and nodes. Retain raw output with its stream and order, explicit terminal outcome and optional exit code, and distinguish absent content from JSON null. Assertions can parse declared JSON. Drivers never evaluate FQL, invent counts, or manufacture an expected result.
@@ -233,6 +237,65 @@ The development hosts ran on macOS 26.7.3 (arm64) with VS Code 1.95.0, IntelliJ 
 **Path canonicalization follow-up.** VS Code language snapshots and definition targets now resolve filesystem paths while retaining the original document URI. Six native driver regression tests cover document lifecycle, directory aliases (junctions on Windows), both definition result formats, absent definitions and unresolved targets. Four checks failed before the fix on macOS; all six passed after it. On macOS arm64, `make lint vscode` and `make test vscode` passed (225 unit tests, daemon smoke and 45 integration tests). The full test run used Go 1.26.1 and Node.js 26.13.1. `make test vscode SUITE=conformance CASE=language` passed all seven cases with successful cleanup, including the lifecycle case's language-server exit. The tests include Windows drive-letter assertions and run in the existing native test matrix; native Windows and Linux qualification of this fix remains outstanding. Packages were not requalified for this follow-up. [Path regression tests](../../extensions/vscode/src/test/conformance-language-driver.test.ts)
 
 Signature help and document symbols retain their existing VS Code native coverage. The equivalent JetBrains observations remain open. The five-category highlighting case qualifies semantic classification. Native TextMate fallback and editor-specific color rendering have separate evidence requirements.
+
+## Shared execution scenarios
+
+The Go catalog registers eleven cases covering the nine execution contracts. [Shared scenarios](../../tools/editorium/internal/conformance/execution_scenarios.go) · [FQL fixtures](../../fixtures/conformance/execution)
+
+- VS Code invokes the registered Run and Cancel commands and reads the Ferret Execution output model. The dirty-document case acts on **Save and Run** in the workbench. The observer scopes preparation, running, and terminal output to the workspace-relative document and its current launch. [VS Code driver](../../extensions/vscode/src/conformance/execution-driver.ts)
+- JetBrains sets the production Run configuration fields, invokes the registered executor, reads its attached Run console, and associates the Run ID with the native process handler. Stop acts on that handler. The IDE runner saves the dirty document. [JetBrains driver](../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeExecutionDriver.kt)
+- The execution fixture set provides saved and edited queries, local and hosted binding round trips, nested-source filesystem reads, result shapes and no-return, syntax and runtime errors, and two tokenized blocking sources. The runner writes distinct filesystem markers in the compilation workspace, source parent, native overrides, and Wire roots. The Wire fixture supplies identity, a deterministic operation failure, compilation and block barriers, connection IDs, and a fresh survival probe.
+- Per-attempt `result.json` records the Run ID, source, admission, native terminal and raw output, normalized successful JSON, and correlated Wire binding events. The existing bridge and Wire traces retain ordering and partial evidence. Required outcomes remain failed when a terminal observation or resource release is missing.
+
+A startup cancellation takes place while the specific Wire compile request is held. After native Stop is dispatched the runner allows the compile request to drain, then checks cancelled output, no invocation, graceful release, and later reuse. During active cancellation the handler must exit and its binding must close before any harness release of the block. The isolation cases check surviving Debug Locals and sibling Run output before the application probe.
+
+Local compile and runtime diagnostics include a source location. With the pinned Wire path, the compile and runtime failure summaries omit the remote location and underlying operation message. The scenarios retain the native summaries, match the failed source to its connection, and capture the failing operation independently. The pinned no-return program renders JSON null in both editors. Formatter and feedback tests cover absent content independently. Same-document concurrency, platform path rejection, and editor-specific UI remain covered by the native suites. The native saved-edit and basic hosted-output cases are potential consolidation candidates once the shared suite qualifies across platforms.
+
+### Execution qualification on December 1, 2026
+
+Qualification used macOS 26.7.3 arm64, VS Code 1.95.0, IntelliJ IDEA Ultimate IU-262.8665.337, and `ferretd` 1.0.0-alpha.15. The shared and first VS Code runs used Go 1.27.4. Later validation selected Go 1.26.0 for Editorium and Go 1.26.1 for the fixture via `GOTOOLCHAIN=go1.26.0+auto`. VS Code used Node.js 26.13.1. Gradle ran with Temurin 25.0.4.1. Linux, Windows, and execution in installed distributions remain unqualified.
+
+| Check | Observed result |
+| --- | --- |
+| Repeated execution | The unscoped suite and two scoped repeats passed all eleven cases per editor. A fourth VS Code run also passed after tightening cancelled-output checks, which were included in the last JetBrains repeat. All 44 VS Code and 33 JetBrains attempt records report clean shutdown. |
+| Cancellation and isolation | Both editors reported cancellation while the held compile was drained, with no invocation on that connection. Active Stop interrupted the bound token and the associated connection closed and released. The sibling Run returned `"sibling"`, the suspended Debug session still showed `answer = 41.5`, and the fresh application probe returned `73`. JetBrains provided exit code `130` and VS Code provided its cancellation output. |
+| Negative assertions | The focused Go checks rejected incorrect value and type, normalized Wire paths, result payload on cancellation, and missing release or terminal evidence. A sibling terminal could not satisfy the target Run. A temporary Go overlay changed `42` to `43` in the local execution expectation. The same assertion failed in each real editor at the terminal phase, retained the actual `42` and raw output, and completed cleanup. |
+| Shared regressions | Both editors passed all seven language cases and the debugger breakpoint-inspection case. Both VS Code isolation cases passed again after review. |
+| Native regressions | VS Code passed 225 unit tests, its daemon smoke test, and 45 integration tests. JetBrains passed 244 unit/platform tests and 51 live integration tests. The Windows-only process argument decoder test was skipped by its host assumption. |
+| Distribution checks | The darwin-arm64 VSIX and universal JetBrains ZIP built and passed their package checks. The VSIX bundle matched the production build with 320 inputs and excluded the drivers and fixtures. The ZIP contained six daemon payloads and 26 JARs. The ZIP and all of its JARs excluded the test infrastructure. Plugin Verifier reported compatibility for all four configured IDE builds. |
+
+Commands used for the shared and tooling checks. The last two Make invocations used the temporary overlay described above and returned failure as intended.
+
+```sh
+(cd tools/editorium && go test -count=1 ./... && go vet ./...)
+(cd tools/editorium && go test -count=1 ./internal/conformance -run '^TestExecution')
+(cd fixtures/wire-host && go test ./...)
+make test SUITE=conformance CASE=execution
+make test vscode SUITE=conformance CASE=execution
+make test jetbrains SUITE=conformance CASE=execution
+make test vscode SUITE=conformance CASE=execution.isolation
+make test vscode SUITE=conformance CASE=language
+make test jetbrains SUITE=conformance CASE=language
+make test vscode SUITE=conformance CASE=debugger
+make test jetbrains SUITE=conformance CASE=debugger
+GOFLAGS="-overlay=$PWD/.dist/execution-validation/wrong-result-overlay.json" make test vscode SUITE=conformance CASE=execution.local
+GOFLAGS="-overlay=$PWD/.dist/execution-validation/wrong-result-overlay.json" make test jetbrains SUITE=conformance CASE=execution.local
+```
+
+Native and distribution commands used the existing Make targets.
+
+```sh
+make test vscode
+make test jetbrains
+make lint vscode
+make lint jetbrains
+make package vscode TARGET=darwin-arm64
+make package-check vscode TARGET=darwin-arm64
+make package jetbrains
+make package-check jetbrains
+```
+
+The development run retained command logs in `.dist/execution-validation` and per-attempt evidence in `.dist/conformance`.
 
 ## Capability policy and reporting
 

@@ -72,9 +72,14 @@ internal class NativeDebugDriver(private val project: Project) {
                 mapOf("session" to sessionId, "pid" to child.pid())
             }
             "locals" -> onEdt {
+                val active = requireNotNull(session)
+                check(active.isSuspended && !active.isStopped) { "Debug session ended or resumed before Locals" }
                 check(p["session"].asString == sessionId && generation == p["generation"].asLong &&
-                    p["frame"].asString == "top-" + generation && frame === session?.currentStackFrame)
-                val scopes = children(requireNotNull(frame))
+                    p["frame"].asString == "top-" + generation) { "Stale Locals handle" }
+                RunContentManager.getInstance(project).toFrontRunContent(executor, requireNotNull(descriptor))
+                val expected = requireNotNull(frame).equalityObject
+                await("the original selected Debug frame") { active.currentStackFrame?.equalityObject == expected }
+                val scopes = children(requireNotNull(active.currentStackFrame))
                 val locals = children(scopes.topGroups.single { it.name == "Locals" })
                 (0 until locals.size()).map { index ->
                     val node = DapTestValueNode()

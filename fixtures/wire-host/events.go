@@ -85,7 +85,10 @@ func (e *events) observeOperation(ctx context.Context, request any, _ *grpc.Unar
 		e.emit(event{Event: "compile", Token: r.GetSource().GetName(), ID: id})
 		barrier = "compile"
 	case *wirev1.CreateSessionRequest:
-		e.emit(event{Event: "runSession", Root: r.FsRoot, ID: id})
+		token := r.GetParameters().GetValues()["token"].GetStringValue()
+		e.emit(event{Event: "runSession", Root: r.FsRoot, ID: id, Token: token})
+	case *wirev1.RunSessionRequest:
+		e.emit(event{Event: "runInvoked", ID: id})
 	case *wirev1.CreateDebugSessionRequest:
 		e.emit(event{Event: "debugSession", Root: r.FsRoot, ID: id})
 	case *wirev1.CloseConnectionRequest:

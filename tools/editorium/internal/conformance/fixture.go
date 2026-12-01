@@ -88,3 +88,10 @@ func (f *fixture) close() error {
 	}
 	return nil
 }
+
+func (f *fixture) control(action, name string) error {
+	if err := json.NewEncoder(f.child.in).Encode(map[string]string{"action": action, "name": name}); err != nil {
+		return fmt.Errorf("Wire fixture %s %q: %w", action, name, err)
+	}
+	return nil
+}

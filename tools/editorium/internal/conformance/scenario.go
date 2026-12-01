@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-func breakpointInspection(ctx context.Context, b *bridge, f *fixture, workspace, config string, phase *string) error {
+func breakpointInspection(ctx context.Context, b *bridge, f *fixture, workspace, config string, phase *string, whileStopped func(binding uint64) error) error {
 	source := filepath.Join(workspace, "breakpoint-inspection.fql")
 	var opened struct{ Path, Workspace string }
 	*phase = "open"
@@ -82,6 +82,11 @@ func breakpointInspection(ctx context.Context, b *bridge, f *fixture, workspace,
 	}
 	if _, err = f.wait(ctx, "debugSession", compiled.ID, ""); err != nil {
 		return err
+	}
+	if whileStopped != nil {
+		if err = whileStopped(compiled.ID); err != nil {
+			return err
+		}
 	}
 	*phase = "locals"
 	var values []variable

@@ -3,28 +3,33 @@ package org.ferretlang.jetbrains.conformance
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.intellij.openapi.application.ApplicationInfo
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.PlatformTestUtil
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicReference
 
 class NativeDriverTest : HeavyPlatformTestCase() {
     override fun isCreateDirectoryBasedProject() = true
     override fun getProjectDirOrFile(isDirectoryBasedProject: Boolean): Path = Path.of(System.getenv("EDITORIUM_WORKSPACE"))
 
     fun testServeDriver() {
-        val language = if (System.getenv("EDITORIUM_CASE").startsWith("language.")) {
+        val domain = System.getenv("EDITORIUM_CASE").substringBefore('.')
+        if (domain == "language") {
             val content = Path.of(System.getenv("EDITORIUM_WORKSPACE"), "language")
             val root = requireNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(content))
             PsiTestUtil.addContentRoot(module, root)
-            NativeLanguageDriver(project)
-        } else null
-        val driver = if (language == null) NativeDebugDriver(project) else null
+        }
+        val documents = if (domain in setOf("language", "execution")) NativeLanguageDriver(project) else null
+        val debug = if (domain != "language") NativeDebugDriver(project) else null
         val socket = Socket()
+        val execution = AtomicReference<NativeExecutionDriver>()
         val worker = CompletableFuture.runAsync {
             val address = System.getenv("EDITORIUM_BRIDGE").split(':')
             socket.connect(InetSocketAddress(address[0], address[1].toInt()), 10000)
@@ -32,14 +37,30 @@ class NativeDriverTest : HeavyPlatformTestCase() {
             val input = socket.getInputStream().bufferedReader()
             val output = socket.getOutputStream().bufferedWriter()
             val json = Gson()
-            fun send(value: Any) {
-                output.write(json.toJson(value))
-                output.newLine()
-                output.flush()
+            fun send(value: Any) = synchronized(output) {
+                if (!socket.isClosed) {
+                    output.write(json.toJson(value))
+                    output.newLine()
+                    output.flush()
+                }
+            }
+            val emit = { event: String, session: String, data: Any ->
+                try {
+                    send(mapOf("event" to event, "session" to session, "data" to data))
+                } catch (_: IOException) {
+                    socket.close()
+                }
+            }
+            val run = if (domain == "execution") NativeExecutionDriver(project, requireNotNull(documents), emit) else null
+            execution.set(run)
+            val debugOps = listOf("open", "configure", "discover", "select", "breakpoint", "launch", "locals", "stop", "shutdown")
+            val operations = when (domain) {
+                "language" -> requireNotNull(documents).operations
+                "execution" -> debugOps + requireNotNull(documents).operations.filter { it.startsWith("document.") } + NativeExecutionDriver.operations
+                else -> debugOps
             }
             send(mapOf("token" to System.getenv("EDITORIUM_TOKEN"), "protocol" to 1, "editor" to "jetbrains",
-                "version" to ApplicationInfo.getInstance().build.asString(), "operations" to
-                    (language?.operations ?: listOf("open", "configure", "discover", "select", "breakpoint", "launch", "locals", "stop", "shutdown"))))
+                "version" to ApplicationInfo.getInstance().build.asString(), "operations" to operations))
             while (true) {
                 val line = input.readLine() ?: error("Runner disconnected before shutdown")
                 check(line.length < 65536) { "Driver request too large" }
@@ -48,8 +69,15 @@ class NativeDriverTest : HeavyPlatformTestCase() {
                 val id = request["id"].asLong
                 try {
                     val params = request["params"]?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
-                    val result = language?.dispatch(method, params) ?: requireNotNull(driver).dispatch(method, params) { event, session, data ->
-                        send(mapOf("event" to event, "session" to session, "data" to data))
+                    val result = when {
+                        method == "shutdown" && run != null -> {
+                            ApplicationManager.getApplication().invokeAndWait { run.close() }
+                            requireNotNull(documents).dispatch(method, params)
+                            requireNotNull(debug).dispatch(method, params, emit)
+                        }
+                        method.startsWith("execution.") -> requireNotNull(run).dispatch(method, params)
+                        domain == "language" || method.startsWith("document.") -> requireNotNull(documents).dispatch(method, params)
+                        else -> requireNotNull(debug).dispatch(method, params, emit)
                     }
                     send(mapOf("id" to id, "result" to result))
                     if (method == "shutdown") break
@@ -67,8 +95,9 @@ class NativeDriverTest : HeavyPlatformTestCase() {
             worker.get()
         } finally {
             socket.close()
-            driver?.close()
-            language?.close()
+            try { execution.get()?.close() } finally {
+                try { debug?.close() } finally { documents?.close() }
+            }
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         }
     }

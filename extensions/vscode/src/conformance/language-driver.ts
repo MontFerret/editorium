@@ -93,9 +93,7 @@ export class LanguageDriver {
       return this.snapshot(handle, d);
     }
     const handle = String(p.handle);
-    const d = this.docs.get(handle);
-    if (!d || d.isClosed || String(d.version) !== p.revision)
-      throw new Error('Expired document opening or revision ' + handle);
+    const d = this.document(p);
     const snapshot = () => this.snapshot(handle, d);
     switch (method) {
       case 'document.read':
@@ -260,6 +258,14 @@ export class LanguageDriver {
       default:
         throw new Error('Unknown language operation ' + method);
     }
+  }
+
+  document(p: Record<string, unknown>): vscode.TextDocument {
+    const handle = String(p.handle);
+    const document = this.docs.get(handle);
+    if (!document || document.isClosed || String(document.version) !== p.revision)
+      throw new Error('Expired document opening or revision ' + handle);
+    return document;
   }
   async close() {
     await this.workbench.close();
