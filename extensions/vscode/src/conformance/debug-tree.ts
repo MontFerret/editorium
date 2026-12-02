@@ -132,6 +132,36 @@ export class DebugTree {
     return this.childrenAt(pane, index, level);
   }
 
+  async completeChildren(pane: DebugPane, parentIndex: number, parentDepth: number) {
+    const children: { name: string; display: string; kind: string }[] = [];
+    const focused = this.rows(pane).and(this.page.locator('.focused'));
+    let next = parentIndex + 1;
+    await vscode.commands.executeCommand('list.focusFirst');
+    let focus = Number(await focused.getAttribute('data-index'));
+    for (let pass = 0; pass < 512; pass++) {
+      for (const row of await this.rendered(pane)) {
+        if (row.index < next) continue;
+        if (row.index !== next) break;
+        if (row.depth <= parentDepth) return children;
+        next++;
+        if (row.depth !== parentDepth + 1) continue;
+        if (row.display === undefined) throw new Error('Native child has no displayed value: ' + row.name);
+        children.push({ name: row.name, display: row.display, kind: 'value' });
+      }
+      const steps = Math.max(1, Math.min(8, next - focus));
+      for (let step = 0; step < steps; step++) {
+        await vscode.commands.executeCommand('list.focusDown');
+      }
+      const moved = Number(await focused.getAttribute('data-index'));
+      if (moved <= focus) {
+        if (focus === next - 1) return children;
+        break;
+      }
+      focus = moved;
+    }
+    throw new Error('Could not read the complete native ' + pane + ' child list');
+  }
+
   async childrenAt(pane: DebugPane, index: number, level: number) {
     return this.rows(pane).evaluateAll((elements, { index, level }) => {
       const result = [];
