@@ -48,8 +48,8 @@ Use the most direct repository authority for facts that can change:
   each own their generated protocol-client output.
 * Current code and tests own architecture and behavior. Historical notes, stale
   comments, old branches, and superseded scripts are not authoritative.
-* `README.md` and extension-local documentation describe supported product
-  behavior and development workflows.
+* `README.md`, `docs/`, and extension-local documentation describe supported
+  product behavior and development workflows.
 
 When descriptive documentation disagrees with code, manifests, Make targets, or
 CI, verify the current implementation and correct the documentation rather than
@@ -124,7 +124,7 @@ Begin in the subsystem that owns the requested behavior:
 | VS Code integration | `extensions/vscode` |
 | JetBrains integration | `extensions/jetbrains` |
 | CI and editor publishing automation | `.github/workflows` |
-| Repository-level product/development documentation | `README.md` |
+| Repository-level overview and development documentation | `README.md`, `docs/` |
 | Editor-specific product/development docs | integration-local docs |
 
 Do not duplicate an owning layer's behavior in a consumer. If generic tooling
@@ -187,6 +187,11 @@ Command support is not identical across integrations:
   entrypoints. They must remain implementations behind Make/workflows, not a
   second contributor-facing command surface.
 
+For cleanup, a scoped `make clean <extension>` removes that integration's
+outputs. Unscoped `make clean` additionally removes `.dist/` and the managed
+`shared/proto/ferretd/` schema cache. Neither form removes `node_modules` or
+committed generated clients.
+
 ## Toolchains
 
 Use repository-owned toolchain declarations rather than guessing versions:
@@ -198,6 +203,14 @@ Use repository-owned toolchain declarations rather than guessing versions:
 * use the checked-in JetBrains Gradle wrapper. `build.gradle.kts`,
   `settings.gradle.kts`, and the JetBrains workflow own the IntelliJ, Kotlin,
   Gradle-plugin, Java, and CI JDK versions.
+
+For a fresh VS Code checkout, explicitly install its native tools with
+`npm --prefix extensions/vscode ci`. This does not synchronize schemas,
+download `ferretd`, or run preparation. The repository root has no npm metadata.
+JetBrains setup and toolchain provisioning are described in its
+[prerequisites](../extensions/jetbrains/README.md#prerequisites).
+The independent Wire fixture has its own Go requirement in
+`fixtures/wire-host/go.mod`; use that module's declaration for fixture builds.
 
 ## Integration boundaries
 
@@ -363,6 +376,41 @@ Rules:
 
 Do not change protobuf definitions in Editorium to compensate for a daemon API
 problem. The protocol contract is owned by the daemon/API repository.
+
+### Protocol compatibility and maintenance
+
+The pin in `ferretd.json` determines the bundled daemon and matching schemas.
+Both editors request API 1.1 for local execution and accept API major 1 with
+minor 1 or later. Catalog-based runtime selection requires API 1.3 or later
+within major 1. VS Code Wire Run and Debug require API 1.4 or later within
+major 1. External applications must support Wire handshake revision `v2`
+(Wire `v1.0.0-alpha.6`). Run uses acquisition cancellation when a Session
+creation reply is lost. Each Debug integration checks its own adapter's
+`supportsFerretRuntimeSelection` capability for a configured runtime file
+or explicit selector, including `local`. See the
+[VS Code](../extensions/vscode/README.md#runtime-catalog) and
+[JetBrains](../extensions/jetbrains/README.md#project-runtimes) guides for
+editor-specific compatibility and behavior.
+
+The managed schema cache includes its ignored `.ferretd-version` marker.
+`shared/proto/google/rpc/status.proto` is a separately owned, committed
+third-party input. Normal synchronization is a no-op when the marker and
+required schemas match the pin. Forced synchronization atomically replaces
+the managed tree; failures preserve the prior valid cache. Client checking
+generates into a temporary tree and reports drift without rewriting the checkout.
+
+To update the daemon:
+
+1. Change the sole version in `ferretd.json`.
+2. Run `make proto-sync FORCE=1`.
+3. Run `make proto-generate vscode` and `make proto-generate jetbrains`.
+   Review both generated diffs and run `make proto-check vscode` and
+   `make proto-check jetbrains`.
+4. Run `make lint`, `make test`, `make package vscode`, and
+   `make package jetbrains`, plus the applicable package checks and
+   shared conformance cases.
+5. Commit the pin, generated clients, and compatibility changes only; do not
+   commit downloaded schemas, caches, staged binaries, or packages.
 
 ## Generated files
 
