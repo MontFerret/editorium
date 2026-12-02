@@ -58,7 +58,9 @@ export class ExecutionOutputObserver implements vscode.Disposable {
 
   private observe(document: vscode.TextDocument): void {
     if (document.uri.scheme !== 'output' || !document.uri.toString(true).includes('Ferret Execution')) return;
-    const text = document.getText();
+    // Compare the displayed lines across output model refreshes since the
+    // workbench may use different newline spellings on Windows.
+    const text = document.getText().replace(/\r\n/g, '\n');
     if (!this.output) {
       this.output = document;
     }
@@ -70,7 +72,7 @@ export class ExecutionOutputObserver implements vscode.Disposable {
     for (;;) {
       const end = text.indexOf('\n', this.consumed);
       if (end < 0) break;
-      const line = text.slice(this.consumed, end).replace(/\r$/, '');
+      const line = text.slice(this.consumed, end);
       this.consumed = end + 1;
       this.tail = text.slice(Math.max(0, this.consumed - 256), this.consumed);
       this.line(line);

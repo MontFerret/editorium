@@ -2,7 +2,8 @@ const pendingDiagnostics = [
   'The runtime configuration file changed or became unreadable. Use Ferret: Reload Runtimes.',
   'Use Ferret: Reload Runtimes to adopt the saved runtime configuration.',
 ];
-const unavailableWireRuntime = /^runtime "([^"\r\n]+)": connect runtime "\1": runtime unavailable(?:\n(?:connection error: [\s\S]+|write tcp [^\r\n]+: write: broken pipe))?$/;
+const unavailableWireRuntime = /^runtime "([^"\r\n]+)": connect runtime "\1": runtime unavailable$/;
+const transportClose = /^write tcp [^\r\n]+: (?:write: broken pipe|wsasend: An existing connection was forcibly closed by the remote host\.)$/;
 
 export function requireDebugDiagnostic(name: string, messages: readonly string[]): string {
   const diagnostic = messages[0];
@@ -24,7 +25,11 @@ export async function observeDebugStart(
     if (!(error instanceof Error) || !error.message.startsWith(prefix)) throw error;
     let diagnostic = error.message;
     while (diagnostic.startsWith(prefix)) diagnostic = diagnostic.slice(prefix.length);
-    if (!pendingDiagnostics.includes(diagnostic) && !unavailableWireRuntime.test(diagnostic)) throw error;
+    const [headline = '', ...lines] = diagnostic.split('\n');
+    const detail = lines.join('\n');
+    const unavailable = unavailableWireRuntime.test(headline) &&
+      (!detail || detail.startsWith('connection error: ') || transportClose.test(detail));
+    if (!pendingDiagnostics.includes(diagnostic) && !unavailable) throw error;
     return { started: false, dialogDiagnostic: diagnostic };
   }
 }

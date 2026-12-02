@@ -291,7 +291,14 @@ export class NativeDebugSession {
       }
     }
     const visible = await this.tree.directChildren('variables', scope);
-    return variables.map(v => this.row(frame, 'variables', [name], v, visible.find(row => row.name === v.name)?.display));
+    const rows = [];
+    for (const variable of variables) {
+      // Smaller workbench viewports may virtualize some children of the scope.
+      const display = visible.find(row => row.name === variable.name)?.display ??
+        await this.tree.value(await this.tree.locate('variables', [name, variable.name]));
+      rows.push(this.row(frame, 'variables', [name], variable, display));
+    }
+    return rows;
   }
 
   private response(ref: number, start: number | undefined, cursor: number, stop?: DebugMessage) {

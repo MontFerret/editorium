@@ -108,3 +108,10 @@ The single-use Gradle process uses the same 3 GiB heap, 1 GiB metaspace and
 two-worker limit as CodeQL's traced build. This budget prevents the cold
 Kotlin compilation failure observed with Gradle's default 512 MiB heap.
 Each case still launches an isolated IDE sandbox.
+
+
+Conformance fixture files use LF in every checkout. The Wire evidence matcher
+normalizes only the Windows drive letter for a source filename. VS Code reads
+virtualized debugger rows through the native Variables tree and normalizes
+newline spelling in output snapshots before checking that their history is
+unchanged.

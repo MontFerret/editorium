@@ -65,7 +65,9 @@ suite('Conformance notification observer', () => {
     const offlineDialog = 'runtime "Offline": connect runtime "Offline": runtime unavailable\nconnection error: EOF';
     const linuxOfflineDialog = 'runtime "Offline": connect runtime "Offline": runtime unavailable\n'
       + 'write tcp 127.0.0.1:56220->127.0.0.1:42849: write: broken pipe';
-    for (const diagnostic of [reload, offlineDialog, linuxOfflineDialog]) {
+    const windowsOfflineDialog = 'runtime "Offline": connect runtime "Offline": runtime unavailable\n'
+      + 'write tcp 127.0.0.1:56948->127.0.0.1:56946: wsasend: An existing connection was forcibly closed by the remote host.';
+    for (const diagnostic of [reload, offlineDialog, linuxOfflineDialog, windowsOfflineDialog]) {
       assert.deepEqual(await observeDebugStart(async () => {
         throw new Error(prefix + prefix + diagnostic);
       }), { started: false, dialogDiagnostic: diagnostic });

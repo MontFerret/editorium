@@ -145,7 +145,7 @@ func checkApplicationHistory(app string, events []wireEvent, bindings []runtimeB
 		}
 		binding := seen.binding
 		if index < binding.cursor || seen.seen == len(seen.want) || event.Event != seen.want[seen.seen] ||
-			(event.Event == "compile" && filepath.Clean(event.Token) != binding.source) ||
+			(event.Event == "compile" && !sameWireSource(event.Token, binding.source)) ||
 			(event.Event == "runSession" && event.Token != binding.runToken) {
 			return fmt.Errorf("unexpected event for %s on application %s, binding %d: %+v", binding.operation, app, binding.id, event)
 		}

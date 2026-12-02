@@ -71,7 +71,16 @@ func (f *fixture) eventAfter(ctx context.Context, cursor int, name string, id ui
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	return f.events.after(ctx, cursor, name, func(e wireEvent) bool {
-		return e.Event == name && (id == 0 || id == e.ID) && (token == "" || filepath.Clean(token) == filepath.Clean(e.Token))
+		if e.Event != name || id != 0 && id != e.ID {
+			return false
+		}
+		if token == "" {
+			return true
+		}
+		if name == "compile" {
+			return sameWireSource(token, e.Token)
+		}
+		return filepath.Clean(token) == filepath.Clean(e.Token)
 	})
 }
 func (f *fixture) close() error {
