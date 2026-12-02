@@ -69,4 +69,5 @@ jobs:
         with:
           name: conformance-report-${{ inputs.report-name }}-${{ github.run_attempt }}
           path: .dist/conformance/report
+          include-hidden-files: true
           if-no-files-found: error

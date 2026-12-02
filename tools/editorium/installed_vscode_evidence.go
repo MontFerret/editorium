@@ -39,6 +39,12 @@ func recordInstalledVSIX(ctx context.Context, root, target, packagePath, evidenc
 }
 
 func checkInstalledReleaseVSIX(root, directory, evidencePath, version string) error {
+	if !filepath.IsAbs(directory) {
+		directory = filepath.Join(root, directory)
+	}
+	if !filepath.IsAbs(evidencePath) {
+		evidencePath = filepath.Join(root, evidencePath)
+	}
 	data, err := os.ReadFile(evidencePath)
 	if err != nil {
 		return err

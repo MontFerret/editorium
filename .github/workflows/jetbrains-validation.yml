@@ -60,6 +60,7 @@ jobs:
         with:
           name: conformance-plan-jetbrains-${{ github.run_attempt }}
           path: .dist/conformance/plan.json
+          include-hidden-files: true
           if-no-files-found: error
 
   test:
@@ -115,7 +116,7 @@ jobs:
 
       - &refresh-checksums
         name: Refresh upstream ferretd checksums for release qualification
-        if: inputs.strict-qualification
+        if: inputs.strict-qualification || inputs.profile == 'release'
         run: go -C tools/editorium run . ci-refresh-ferretd-checksums
 
       - name: Download expected conformance manifest
@@ -175,7 +176,7 @@ jobs:
           path: extensions/jetbrains/build/reports/tests/
 
   package:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || inputs.profile == 'release'
     name: Build, verify, and package
     env:
       JETBRAINS_RELEASE_COMMIT: ${{ inputs.commit }}

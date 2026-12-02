@@ -38,6 +38,7 @@ jobs:
         with:
           name: conformance-plan-editorium-${{ github.run_attempt }}
           path: .dist/conformance/plan.json
+          include-hidden-files: true
           if-no-files-found: error
 
   vscode:

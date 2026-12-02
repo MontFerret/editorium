@@ -51,10 +51,11 @@ jobs:
         with:
           name: conformance-plan-vscode-${{ github.run_attempt }}
           path: .dist/conformance/plan.json
+          include-hidden-files: true
           if-no-files-found: error
 
   distribution-targets:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || inputs.profile == 'release'
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
@@ -237,6 +238,7 @@ jobs:
         with:
           name: installed-vscode-linux-x64-${{ github.run_attempt }}
           path: .dist/installed-vscode/acceptance.json
+          include-hidden-files: true
           if-no-files-found: warn
 
       - name: Upload target VSIX
