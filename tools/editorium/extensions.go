@@ -10,7 +10,11 @@ import (
 )
 
 func extensionNames() []string {
-	return []string{"jetbrains", "vscode"}
+	names := make([]string, 0, len(conformanceIntegrations))
+	for _, integration := range conformanceIntegrations {
+		names = append(names, integration.Name)
+	}
+	return names
 }
 
 func validateExtensions(names []string) error {
@@ -52,7 +56,8 @@ func runExtensions(ctx context.Context, root, operation string, names []string) 
 		return err
 	}
 
-	if operation == "test" && (os.Getenv("SUITE") != "" || os.Getenv("CASE") != "") {
+	suite := os.Getenv("SUITE")
+	if operation == "test" && (suite != "" && suite != "native" || os.Getenv("CASE") != "") {
 		return runConformanceSuite(ctx, root, names)
 	}
 
@@ -67,6 +72,12 @@ func runExtensions(ctx context.Context, root, operation string, names []string) 
 			if err := runVSCodeOperation(ctx, root, operation); err != nil {
 				return err
 			}
+		}
+	}
+
+	if operation == "test" && suite == "" {
+		if editors := enforcedConformanceEditors(names); len(editors) != 0 {
+			return runLocalConformance(ctx, root, editors, "", false)
 		}
 	}
 

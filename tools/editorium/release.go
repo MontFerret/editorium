@@ -251,6 +251,12 @@ func validateReleaseBuild(ctx context.Context, root, extension string) error {
 		return err
 	}
 
+	if len(enforcedConformanceEditors([]string{extension})) != 0 {
+		if err := runLocalConformance(ctx, root, []string{extension}, "", true); err != nil {
+			return err
+		}
+	}
+
 	if desc.preparePackage != nil {
 		if err := desc.preparePackage(root); err != nil {
 			return err
@@ -373,6 +379,7 @@ func runReleaseCI(root string, args []string) error {
 	created := flags.Bool("created", false, "GitHub release created by the publication job")
 	createdAttempt := flags.String("created-attempt", "", "workflow attempt that created the GitHub release")
 	recovery := flags.Bool("recovery", false, "operator confirmed Marketplace version absent")
+	evidence := flags.String("evidence", "", "installed-package acceptance record")
 	releaseJSON := flags.String("release-json", "", "existing release JSON")
 	var download bool
 	if args[0] == "vscode-marketplace-assets" {
@@ -430,6 +437,11 @@ func runReleaseCI(root string, args []string) error {
 		}
 
 		fmt.Printf("Verified %d release assets in %s.\n", len(assets), assetDirectory)
+	case "check-installed-vsix":
+		if !strings.HasPrefix(metadata.Tag, "vscode/v") || *directory == "" || *evidence == "" {
+			return fmt.Errorf("check-installed-vsix requires a VS Code tag, --directory, and --evidence")
+		}
+		return checkInstalledReleaseVSIX(root, *directory, *evidence, metadata.Version)
 	case "state":
 		var release *githubRelease
 		if *releaseJSON != "" {

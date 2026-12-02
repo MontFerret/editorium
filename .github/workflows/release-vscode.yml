@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: vscode-release-${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
@@ -26,6 +27,7 @@ jobs:
       prerelease: ${{ steps.metadata.outputs.prerelease }}
       marketplace_eligible: ${{ steps.metadata.outputs.marketplace_eligible }}
       title: ${{ steps.metadata.outputs.title }}
+      commit: ${{ steps.metadata.outputs.commit }}
 
     steps:
       - name: Require Marketplace recovery from main
@@ -54,14 +56,20 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         shell: bash
-        run: go -C tools/editorium run . release-ci metadata --tag "$RELEASE_TAG" --format github >> "$GITHUB_OUTPUT"
+        run: |
+          go -C tools/editorium run . release-ci metadata --tag "$RELEASE_TAG" --format github >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse 'HEAD^{commit}')" >> "$GITHUB_OUTPUT"
 
   validate-and-package:
     if: github.event_name == 'push'
     needs: release-metadata
     uses: ./.github/workflows/vscode-validation.yml
+    with:
+      commit: ${{ needs.release-metadata.outputs.commit }}
+      release-qualification: true
     permissions:
       contents: read
+      actions: read
 
   github-release:
     if: github.event_name == 'push'
@@ -93,6 +101,17 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: go -C tools/editorium run . release-ci check-assets --tag "$RELEASE_TAG" --directory release-assets
+
+      - name: Download installed acceptance evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: installed-vscode-linux-x64-${{ github.run_attempt }}
+          path: installed-acceptance
+
+      - name: Verify the installed artifact digest
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: go -C tools/editorium run . release-ci check-installed-vsix --tag "$RELEASE_TAG" --directory release-assets --evidence installed-acceptance/acceptance.json
 
       - name: Inspect existing release
         id: release-state

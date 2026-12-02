@@ -13,6 +13,7 @@ help:
 	@echo "  make prepare [extension ...]            Prepare all or selected integrations"
 	@echo "  make build [extension ...]              Build all or selected integrations"
 	@echo "  make test [extension ...]               Test tooling/all or selected integrations"
+	@echo "  make test [extension ...] SUITE=native  Run native tests only"
 	@echo "  make test [extension ...] SUITE=conformance [CASE=<id or domain>]"
 	@echo "  make lint [extension ...]               Lint tooling/all or selected integrations"
 	@echo "  make clean [extension ...]              Clean all or selected integration outputs"
@@ -37,7 +38,7 @@ build:
 	@TARGET="$(TARGET)" $(TOOL) run build $(ARGS)
 
 test:
-	@if [[ -z "$(strip $(ARGS) $(SUITE) $(CASE))" ]]; then \
+	@if [[ -z "$(strip $(ARGS) $(filter-out native,$(SUITE)) $(CASE))" ]]; then \
 		(cd $(TOOL_DIR) && go test ./...); \
 	fi
 	@SUITE="$(SUITE)" CASE="$(CASE)" TARGET="$(TARGET)" $(TOOL) run test $(ARGS)

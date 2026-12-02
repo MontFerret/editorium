@@ -31,7 +31,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 
     intellijPlatform {
-        intellijIdea("2026.2.0.1")
+        intellijIdea(providers.gradleProperty("testIdeVersion").get())
         bundledModule("intellij.platform.debugger")
         testFramework(TestFrameworkType.Platform)
         zipSigner("0.1.45")

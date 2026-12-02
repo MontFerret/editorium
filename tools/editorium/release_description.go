@@ -35,7 +35,7 @@ func describeRelease(extension string) (releaseDescription, error) {
 			assets:       vscodeReleaseAssetNames,
 			replaceDraft: true,
 			qualify: func(ctx context.Context, root string, _ []string) error {
-				return runExtensions(ctx, root, "test", []string{"vscode"})
+				return runVSCodeOperation(ctx, root, "test")
 			},
 		}, nil
 	case "jetbrains":

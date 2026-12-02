@@ -1,0 +1,140 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/MontFerret/editorium/tools/editorium/internal/conformance"
+)
+
+func runConformanceCommand(ctx context.Context, root string, args []string) error {
+	if len(args) == 0 {
+		return usageError("conformance requires plan, run, or report")
+	}
+	flags := flag.NewFlagSet("conformance "+args[0], flag.ContinueOnError)
+	switch args[0] {
+	case "plan":
+		profile := flags.String("profile", string(conformance.Development), "development, pr, or release")
+		editor := flags.String("editor", "", "select one integration")
+		selection := flags.String("case", "", "select a scenario ID or domain for development")
+		changedSince := flags.String("changed-since", "", "select affected integrations since this Git revision")
+		out := flags.String("out", "", "expected manifest path")
+		github := flags.Bool("github", false, "print GitHub job matrix outputs")
+		if err := parseQualificationFlags(flags, args[1:]); err != nil {
+			return err
+		}
+		if *profile != string(conformance.Development) && *profile != string(conformance.PullRequest) && *profile != string(conformance.Release) {
+			return fmt.Errorf("unknown qualification profile %q", *profile)
+		}
+		if *selection != "" && (*profile != string(conformance.Development) || !conformance.Matches(*selection)) {
+			return fmt.Errorf("invalid qualification case selection %q", *selection)
+		}
+		editors := extensionNames()
+		if *changedSince != "" {
+			if *profile != string(conformance.PullRequest) || *editor != "" {
+				return fmt.Errorf("--changed-since requires the unscoped pr profile")
+			}
+			editors = affectedConformanceEditors(ctx, root, *changedSince)
+		}
+		if *editor != "" {
+			editors = []string{*editor}
+			if err := validateExtensions(editors); err != nil {
+				return err
+			}
+		}
+		if *profile == string(conformance.Release) && *editor == "" {
+			return fmt.Errorf("the release profile requires --editor")
+		}
+		destination, err := qualificationPath(*out)
+		if err != nil {
+			return err
+		}
+		plan, err := buildConformancePlan(ctx, root, conformance.Profile(*profile), editors, *selection, false)
+		if err != nil {
+			return err
+		}
+		if err := writeQualificationJSON(destination, plan); err != nil {
+			return err
+		}
+		if *github {
+			return emitConformanceMatrices(plan)
+		}
+		return nil
+	case "run", "report":
+		manifest := flags.String("plan", "", "expected qualification manifest")
+		out := flags.String("out", "", "output directory")
+		var worker, results, jobPath *string
+		var strict *bool
+		if args[0] == "run" {
+			worker = flags.String("worker", "", "expected worker ID")
+		} else {
+			results = flags.String("results", "", "directory containing evidence")
+			jobPath = flags.String("jobs", "", "GitHub jobs JSON lines for this run attempt")
+			strict = flags.Bool("require-pass", false, "enforce all required results during observation")
+		}
+		if err := parseQualificationFlags(flags, args[1:]); err != nil {
+			return err
+		}
+		plan, err := readQualificationPlan(*manifest)
+		if err != nil {
+			return err
+		}
+		destination, err := qualificationPath(*out)
+		if err != nil {
+			return err
+		}
+		if worker != nil {
+			return runConformanceWorker(ctx, root, plan, *worker, destination)
+		}
+		evidence, err := qualificationPath(*results)
+		if err != nil {
+			return err
+		}
+		jobs, err := readQualificationJobs(*jobPath)
+		if err != nil {
+			return err
+		}
+		return reportConformance(ctx, root, plan, evidence, destination, *strict, jobs...)
+	default:
+		return usageError(fmt.Sprintf("unknown conformance operation %q", args[0]))
+	}
+}
+
+func parseQualificationFlags(flags *flag.FlagSet, arguments []string) error {
+	if err := flags.Parse(arguments); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments %v", flags.Args())
+	}
+	return nil
+}
+
+func reportConformance(ctx context.Context, root string, plan conformance.Plan, evidence, output string, strict bool, jobs ...conformance.HostedJob) error {
+	if err := validateConformancePlanInputs(ctx, root, plan); err != nil {
+		return err
+	}
+	files, err := os.OpenRoot(evidence)
+	if err != nil {
+		return err
+	}
+	defer files.Close()
+	report, err := conformance.Aggregate(plan, files.FS(), conformance.Select(""), strict, jobs...)
+	if err != nil {
+		return err
+	}
+	if err := conformance.AttachNativeEvidence(root, &report); err != nil {
+		return err
+	}
+	if err := conformance.WriteReport(output, report); err != nil {
+		return err
+	}
+	fmt.Println("Conformance report:", filepath.Join(output, "summary.md"))
+	if !report.GatePassed {
+		return fmt.Errorf("conformance qualification is unsatisfied")
+	}
+	return nil
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 )
@@ -19,10 +20,13 @@ const usage = `Usage:
   editorium test-installed <extension>
   editorium proto <sync|generate|check> [extension]
   editorium release <extension> <version|major|minor|patch|preid>
+  editorium conformance <plan|run|report> [options]
   editorium release-ci <operation> --tag <tag> [options]`
 
 func main() {
-	if err := execute(context.Background(), os.Args[1:]); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := execute(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -69,6 +73,8 @@ func execute(ctx context.Context, args []string) error {
 		}
 
 		return runRelease(ctx, root, args[1], args[2])
+	case "conformance":
+		return runConformanceCommand(ctx, root, args[1:])
 	case "release-ci":
 		return runReleaseCI(root, args[1:])
 	case "ci-refresh-ferretd-checksums":

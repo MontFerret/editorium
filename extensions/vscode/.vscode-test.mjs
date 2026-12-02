@@ -34,7 +34,13 @@ export default defineConfig([
     files: 'out/conformance/**/*.test.js',
     ...vscodeInstallation,
     env: { FERRET_TEST_USER_DATA: join(profileRoot, 'user-data') },
-    launchArgs: [...launchArgs.slice(0, -1), '--remote-debugging-port=0', process.env.EDITORIUM_WORKSPACE],
+    launchArgs: [
+      ...launchArgs.slice(0, -1),
+      // The pinned Electron can leave GPU processes alive after the macOS harness exits.
+      ...(process.platform === 'darwin' ? ['--disable-gpu'] : []),
+      '--remote-debugging-port=0',
+      process.env.EDITORIUM_WORKSPACE,
+    ],
     mocha: { ui: 'tdd', timeout: 180_000 },
   }] : []),
   {

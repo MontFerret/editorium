@@ -1,6 +1,6 @@
 # Editorium conformance testing
 
-The opt-in conformance suite covers language, debugging, execution, and runtime management against the production VS Code and JetBrains integrations. Go owns the fixtures, expected observations, deadlines and assertions. Each case opens a fresh native editor host and workspace.
+The shared conformance suite covers language, debugging, execution, and runtime management against the production VS Code and JetBrains integrations. Go owns the fixtures, expected observations, deadlines and assertions. Each case opens a fresh native editor host and workspace.
 
 The original 44-contract audit covered commit `66f68f1`. Its native test references remain in the inventory below. The debugger and language qualification records identify the builds and hosts used for shared testing.
 
@@ -22,9 +22,9 @@ make test jetbrains SUITE=conformance CASE=runtime
 make test SUITE=conformance
 ```
 
-The catalog accepts a case ID or complete dot-delimited domain prefix. An unknown suite or empty selection fails. Unscoped commands run each selected case on both editors. A failed case leaves sibling subtests eligible to run. The ordinary test and release commands use their existing native suites.
+The catalog accepts a case ID or complete dot-delimited domain prefix. An unknown suite or empty selection fails. Unscoped commands run each selected case on both editors. A failed case leaves sibling subtests eligible to run. Observation is active for both editors. Ordinary tests retain the existing native gate during observation. Use `SUITE=native` to explicitly select the native suite.
 
-Every attempt writes `result.json`, editor output, the authenticated bridge trace, and available native logs beneath `.dist/conformance/<editor>-<attempt>/`. The bridge trace omits the authentication token. Wire-backed attempts also retain fixture events. Results include case and inventory IDs, observed editor build, host OS/architecture, repository revision, daemon pin, elapsed time, failure phase and cleanup. A missing required operation or failed cleanup fails the case. [Catalog](../../tools/editorium/internal/conformance/catalog.go) · [Shared fixtures](../../fixtures/conformance) · [Host selection](../../tools/editorium/conformance_live_test.go)
+Each Go run writes an expected `plan.json` under `.dist/conformance/<run>/`. Attempts live under `results/<worker>/<attempt>/` and retain `result.json`, editor output, the authenticated bridge trace, fixture traces, and available native logs. Results identify the observed editor build, platform, revision, daemon archive and digest, profile, duration, phase, and cleanup. The bridge trace omits the authentication token. The local `report/` directory contains the same four report files as CI. Historical attempt directories retain their original evidence format. [Case registry](../../tools/editorium/internal/conformance/catalog.go) · [Worker](../../tools/editorium/conformance_worker.go)
 
 ## Existing test environments
 
@@ -652,18 +652,92 @@ Shared conformance on Linux, Windows, and installed editors still awaits qualifi
 
 ## Capability policy and reporting
 
-The shared case registry owns IDs, assertions, capability requirements, and applicability. A centrally reviewed policy defines **required common** capabilities per integration, **optional** features for which support may vary, and **editor-specific** behavior owned by native suites. A **known platform limitation** qualifies a particular editor, version, OS, and case with a reason, evidence, and review condition. Keep even an approved limitation visible. A driver reports available operations and native observations. It has no authority to waive a requirement.
+The Go integration catalog registers an editor's host adapter, profile, and
+capability policy. The case registry owns its fixtures, required native driver
+operations, and the behavioral aspects exercised. The inventory above owns the
+contract descriptions and references to native coverage. A required contract
+needs an executable observation for every required shared aspect or a documented
+gap. The reporter shows shared coverage, partial coverage, complementary native
+evidence, and execution outcomes.
 
-| Result | Meaning and effect |
+| Outcome | Meaning |
 | --- | --- |
-| Passed | All required observations, assertions, and case cleanup succeeded. |
-| Failed | An assertion failed, the integration produced the wrong outcome, or an owned resource leaked. Capturing the error or retrying cannot turn that attempt into a pass. |
-| Unsupported | Central policy declares the capability inapplicable or optional and unsupported for this editor. A driver's unsupported response to a required operation is a discrepancy and fails qualification. |
-| Not implemented | The expected product feature, shared scenario, or necessary driver observation is missing. Record which one is missing. Any required cell remains unsatisfied. |
-| Blocked | An identified environmental prerequisite, crash of the test harness, or documented limitation prevented a trustworthy verdict. An editor crash caused by the operation is a product failure when attributable. Required blocked cells cannot qualify. |
-| Not executed | Filtered out, cancelled before start, missing shard, or missing result. Retain the reason. Judge a filtered local run against its selection. A missing required result prevents full qualification. |
+| Passed | The behavioral observations and owned-resource cleanup succeeded. |
+| Failed | An assertion, integration behavior, or cleanup failed. |
+| Unsupported | Central policy declares the capability inapplicable. |
+| Not implemented | A required scenario, product capability, or native driver operation is missing. |
+| Blocked | A prerequisite prevented trustworthy execution. |
+| Not executed | The case was filtered, the worker was cancelled, or its result is missing. |
 
-Each case names the contract IDs its assertions exercise. For example, the milestone covers discovery, named selection, breakpoint, locals, and lifecycle. A required contract with no registered case appears as **not implemented**. At discovery time, enumerate expected case/editor/OS cells from the registry, policy, and integration catalog. Emit one result per attempt with case ID, editor/build, OS/architecture, revision, daemon version, outcome, duration, and evidence paths. Join expected cells to results, reject conflicting final results, and show missing jobs and optional failures explicitly. Generate both the coverage matrix (which contracts have executable cases) and the conformance matrix (how those cases ran) from these records. Archive editor logs, native test reports, bridge and fixture traces, and cleanup outcomes with failed runs.
+A driver reports its implemented operations at handshake. The central policy
+alone owns applicability. Every workflow writes its expected matrix before the
+workers start and joins it to results from the same revision and run attempt.
+A required missing, failed, or blocked outcome prevents qualification.
+During observation, native tests and packaging still gate validation. Observe
+the independent qualification outcome in the conformance report.
+
+### Profiles and artifacts
+
+| Profile | Scope |
+| --- | --- |
+| Development | The current host, selected editors, and an optional case ID or domain. |
+| PR | Required scenarios on each supported CI host for every affected editor. |
+| Release | All required targets for the integration at the tagged revision. Local release preflight records the base revision and proposed manifest blobs for the current host. |
+
+The Editorium validation workflow delegates affected-editor selection to Go. A
+change to shared cases, fixtures, tooling, schema inputs, daemon pin, or policy
+selects both editors. A change owned by one editor selects that editor. All
+selected hosts run independently with fail-fast disabled.
+
+Download `conformance-report-<scope>-<attempt>` for `report.json`,
+`summary.md`, `coverage.md`, and `conformance.md`. The coverage matrix describes
+registered observations and complementary tests. The conformance matrix records
+actual outcomes. Worker artifacts named `conformance-worker-<worker>-<attempt>`
+contain the original attempts. Their worker records include setup, daemon and
+fixture build timings, and available cache hits. For a blocked or missing cell,
+check the worker status and setup steps first, then the attempt's failure phase
+and logs. Use a full workflow rerun for a fresh qualification attempt.
+
+Reproduce a specific case with `make test vscode SUITE=conformance CASE=debugger.frames-and-inspection`
+or replace `vscode` with `jetbrains`. To verify evidence with the checked-out
+revision, download the plan and worker artifacts and run:
+
+```sh
+go -C tools/editorium run . conformance report \
+  --plan "$PWD/plan.json" --results "$PWD/worker-artifacts" \
+  --out "$PWD/.dist/conformance/verification" --require-pass
+```
+
+### Adding cases and editors
+
+For new observable common capabilities and common regressions, add or update a
+shared scenario, declare the affected contract and aspects, add fixture files
+and required driver operations, and run the scenario through each affected
+native driver. Add a matching inventory row for each new contract. Keep
+editor-specific behavior in native tests.
+
+To onboard an integration, register its host adapter and test profile in the Go
+catalog. Declare the initial capability policy and implement the native driver
+operations for its applicable cases. Unavailable capabilities require an
+explicit policy disposition. The synthetic language-only test exercises this
+path without starting a debugger fixture.
+
+### Approval and rollout
+
+VS Code and JetBrains start in observation. Activate an editor's gate after
+two independent complete hosted runs at the same candidate revision pass its
+three targets with strict reporting. Record the runs and the release-profile
+rehearsal before changing the enforcement setting in the Go integration
+catalog. The first rollout uses the full required matrix.
+
+Runtime discovery retry and outstanding-inspection cancellation are approved
+shared gaps for the exact editor test versions and host targets recorded in Go.
+Their native evidence and reconsideration conditions are shown in the report.
+Propose an exception in a policy change with a contract, editor version,
+platform, rationale, evidence, and retirement condition. Retire it when the
+shared observation is available or revisit it when the test version changes.
+Windows debugger navigation requires a passing native attempt. The optional
+signature-help and document-symbol actions retain their inventory evidence.
 
 ## Repository integration and roadmap
 

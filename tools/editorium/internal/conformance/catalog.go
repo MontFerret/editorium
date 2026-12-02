@@ -1,7 +1,5 @@
 package conformance
 
-import "strings"
-
 // Case owns the fixtures, operations and assertions shared by every editor.
 type Case struct {
 	ID                           string
@@ -34,7 +32,7 @@ func Select(filter string) []Case {
 	cases = append(cases, runtimeCases()...)
 	var selected []Case
 	for _, c := range cases {
-		if filter == "" || c.ID == filter || strings.HasPrefix(c.ID, filter+".") {
+		if selectedCase(filter, c.ID) {
 			selected = append(selected, c)
 		}
 	}

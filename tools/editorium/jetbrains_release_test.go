@@ -106,7 +106,7 @@ func TestJetBrainsReleaseQualification(t *testing.T) {
 		},
 		".github/workflows/jetbrains-validation.yml": {
 			"workflow_call:",
-			"FERRET_TEST_PASSIVE_HOST_LOSS: ${{ inputs.strict-qualification && '1' || '0' }}",
+			"FERRET_TEST_PASSIVE_HOST_LOSS: ${{ (inputs.strict-qualification || inputs.profile == 'release') && '1' || '0' }}",
 			"run: make test jetbrains",
 			"fail-fast: false",
 			`release-ci github-require-absent --tag "$GITHUB_REF_NAME"`,

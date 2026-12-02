@@ -24,7 +24,7 @@ runs:
       if: inputs.operation == 'restore'
       uses: ./.github/actions/dependency-cache
       with:
-        key: editorium-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('extensions/jetbrains/gradle/wrapper/gradle-wrapper.properties', 'extensions/jetbrains/settings.gradle.kts', 'extensions/jetbrains/build.gradle.kts') }}
+        key: editorium-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('extensions/jetbrains/gradle/wrapper/gradle-wrapper.properties', 'extensions/jetbrains/settings.gradle.kts', 'extensions/jetbrains/build.gradle.kts', 'extensions/jetbrains/gradle.properties') }}
         path: ${{ runner.temp }}/editorium-gradle-modules
         write: ${{ inputs.write }}
 

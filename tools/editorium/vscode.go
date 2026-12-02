@@ -416,7 +416,13 @@ func testInstalledVSIX(ctx context.Context, root string, target vscodeTarget) er
 	packageRoot := vscodePackageRoot(root)
 	path := vscodeVSIXPath(root, manifest.Version, target)
 
-	return runVSCodeScript(ctx, packageRoot, []string{"FERRET_VSIX_PATH=" + path}, "test:installed")
+	test := func() error {
+		return runVSCodeScript(ctx, packageRoot, []string{"FERRET_VSIX_PATH=" + path}, "test:installed")
+	}
+	if evidence := os.Getenv("EDITORIUM_INSTALLED_EVIDENCE"); evidence != "" {
+		return recordInstalledVSIX(ctx, root, target.ID, path, evidence, test)
+	}
+	return test()
 }
 
 func readVSCodeManifest(root string) (vscodeManifest, error) {

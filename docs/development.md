@@ -14,7 +14,7 @@ and [JetBrains guide](../extensions/jetbrains/README.md) for setup.
 | Scope | Existing checks |
 | --- | --- |
 | Focused conformance tooling | `go -C tools/editorium test -count=1 -v ./internal/conformance -run '^TestCaseSelection$'` |
-| Ordinary pre-PR | `make test vscode` or `make test jetbrains` for the owning integration. Use unscoped `make test` for tooling and both native suites when the change spans boundaries. |
+| Ordinary pre-PR | `make test vscode` or `make test jetbrains` for the owning integration. Use unscoped `make test` for tooling and both integrations. Select `SUITE=native` for native-only testing. Ordinary tests include required conformance after activation on the qualified host. |
 | Shared language, execution, runtime, or debugger behavior | Select the relevant case or domain through `make test [extension ...] SUITE=conformance CASE=<id-or-domain>`. Use the [shared guide](architecture/conformance-testing.md#running-the-shared-cases) for case names, drivers, and output artifacts. |
 | Protocol and distribution | Use `make proto-check <extension>` for schema/client drift. Select relevant `make package`, `make package-check`, and installed validation commands for distribution changes. Use CI for the supported platform coverage. |
 
@@ -636,15 +636,24 @@ For VS Code release changes:
 * treat marketplace identifiers and publisher/plugin IDs as stable public
   identity.
 
+Tagged release validation collects the full shared conformance profile for the
+tagged commit and retains its report with native and package evidence.
+Enforced editors require a successful aggregate before new publication. Local
+release preflight covers the current qualified host and records the proposed
+manifest identities. The Linux installed VSIX smoke records the tested
+archive's SHA-256, and the new-release workflow checks that digest against the
+publication asset. Marketplace recovery continues to use the original assets.
+
 Changes to publishing workflows require reviewing both local package validation
 and remote marketplace assumptions.
 
 ## Tests and validation
 
-Every extension's validation workflow must run its full `make test <extension>`
-suite separately on Linux, macOS, and Windows for relevant pushes and pull
-requests. Use versioned runner images and let every OS finish when another
-fails. CI must also build, lint, package, and verify each extension's
+Editorium validation runs each affected integration's native and required
+shared conformance suites separately on Linux, macOS, and Windows. The Go
+planner selects affected integrations, scenario scope, and expected results.
+Versioned runners and disabled matrix fail-fast preserve sibling evidence.
+Shared conformance is in observation for both editors. CI must also build, lint, package, and verify each extension's
 distributable. Each integration owns the additional checks for its editor and
 package format.
 

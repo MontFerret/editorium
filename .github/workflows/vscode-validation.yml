@@ -1,45 +1,58 @@
 name: VS Code validation
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - '.gitattributes'
-      - '.github/actions/**'
-      - '.github/workflows/release-vscode.yml'
-      - '.github/workflows/vscode-validation.yml'
-      - 'Makefile'
-      - 'buf.yaml'
-      - 'ferretd.json'
-      - 'extensions/vscode/**'
-      - 'fixtures/wire-host/**'
-      - 'shared/**'
-      - 'tools/editorium/**'
-      - '!tools/editorium/jetbrains.go'
-      - '!tools/editorium/jetbrains_test.go'
-  pull_request:
-    paths:
-      - '.gitattributes'
-      - '.github/actions/**'
-      - '.github/workflows/release-vscode.yml'
-      - '.github/workflows/vscode-validation.yml'
-      - 'Makefile'
-      - 'buf.yaml'
-      - 'ferretd.json'
-      - 'extensions/vscode/**'
-      - 'fixtures/wire-host/**'
-      - 'shared/**'
-      - 'tools/editorium/**'
-      - '!tools/editorium/jetbrains.go'
-      - '!tools/editorium/jetbrains_test.go'
   workflow_dispatch:
+    inputs:
+      profile:
+        description: Qualification profile (read-only validation)
+        type: choice
+        options: [pr, release]
+        default: pr
   workflow_call:
+    inputs:
+      plan-artifact:
+        type: string
+      qualification-matrix:
+        type: string
+      commit:
+        type: string
+      release-qualification:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  conformance-plan:
+    if: inputs.plan-artifact == ''
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      matrix: ${{ steps.plan.outputs.matrix-vscode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/editorium/go.mod
+          cache: false
+      - name: Plan conformance
+        id: plan
+        shell: bash
+        env:
+          PROFILE: ${{ inputs.release-qualification && 'release' || inputs.profile || 'pr' }}
+        run: go -C tools/editorium run . conformance plan --profile "$PROFILE" --editor vscode --out "$GITHUB_WORKSPACE/.dist/conformance/plan.json" --github >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: conformance-plan-vscode-${{ github.run_attempt }}
+          path: .dist/conformance/plan.json
+          if-no-files-found: error
+
   distribution-targets:
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -49,6 +62,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Set up Go dependencies
         uses: ./.github/actions/go-dependencies
@@ -61,30 +76,32 @@ jobs:
         run: echo "matrix=$(go -C tools/editorium run . matrix vscode)" >> "$GITHUB_OUTPUT"
 
   editor-packages:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
-    name: Test VS Code (${{ matrix.os }})
+    needs: conformance-plan
+    if: ${{ !cancelled() && (inputs.plan-artifact != '' || needs.conformance-plan.result == 'success') }}
+    name: Test VS Code (${{ matrix.Runner }})
     strategy:
       fail-fast: false
-      matrix:
-        os:
-          - ubuntu-24.04
-          - macos-26
-          - windows-2025
-    runs-on: ${{ matrix.os }}
+      matrix: ${{ fromJSON(inputs.qualification-matrix || needs.conformance-plan.outputs.matrix) }}
+    runs-on: ${{ matrix.Runner }}
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Set up npm dependencies
+        id: npm
         uses: ./.github/actions/npm-dependencies
         with:
           write: 'true'
 
       - name: Set up Go dependencies
+        id: godeps
         uses: ./.github/actions/go-dependencies
 
       - name: Restore ferretd archives
+        id: ferretd
         uses: ./.github/actions/ferretd-cache
 
       - &refresh-checksums
@@ -102,6 +119,39 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install make --no-progress --yes
 
+      - name: Download expected conformance manifest
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ inputs.plan-artifact || needs.conformance-plan.outputs.artifact }}
+          path: .dist/conformance/plan
+
+      - name: Run shared conformance
+        shell: bash
+        continue-on-error: true
+        env:
+          WORKER: ${{ matrix.ID }}
+          EDITORIUM_CACHE_GO: ${{ steps.godeps.outputs.hit }}
+          EDITORIUM_CACHE_FERRETD: ${{ steps.ferretd.outputs.hit }}
+          EDITORIUM_CACHE_NPM: ${{ steps.npm.outputs.hit }}
+          EDITORIUM_CACHE_VSCODE: ${{ steps.vscode.outputs.hit }}
+          EDITORIUM_VSCODE_TEST_EXECUTABLE: ${{ steps.vscode.outputs.executable }}
+        run: |
+          args=(go -C tools/editorium run . conformance run --plan "$GITHUB_WORKSPACE/.dist/conformance/plan/plan.json" --worker "$WORKER" --out "$GITHUB_WORKSPACE/.dist/conformance/$WORKER")
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a "${args[@]}"
+          else
+            "${args[@]}"
+          fi
+
+      - name: Upload shared conformance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-worker-${{ matrix.ID }}-${{ github.run_attempt }}
+          path: .dist/conformance/${{ matrix.ID }}/
+          include-hidden-files: true
+          if-no-files-found: warn
+
       - name: Build packages
         if: runner.os == 'Linux'
         run: make build vscode
@@ -114,13 +164,13 @@ jobs:
         if: runner.os == 'Linux'
         env:
           EDITORIUM_VSCODE_TEST_EXECUTABLE: ${{ steps.vscode.outputs.executable }}
-        run: xvfb-run -a make test vscode
+        run: xvfb-run -a make test vscode SUITE=native
 
       - name: Test extension and pinned daemon
         if: runner.os != 'Linux'
         env:
           EDITORIUM_VSCODE_TEST_EXECUTABLE: ${{ steps.vscode.outputs.executable }}
-        run: make test vscode
+        run: make test vscode SUITE=native
 
   vscode-distributions:
     needs:
@@ -134,6 +184,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Set up npm dependencies
         uses: ./.github/actions/npm-dependencies
@@ -176,7 +228,16 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           VSCODE_TEST_EXECUTABLE_PATH: ${{ steps.stable.outputs.executable }}
+          EDITORIUM_INSTALLED_EVIDENCE: ${{ github.workspace }}/.dist/installed-vscode/acceptance.json
         run: xvfb-run -a go -C tools/editorium run . test-installed vscode
+
+      - name: Retain installed VSIX acceptance evidence
+        if: always() && matrix.target == 'linux-x64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-vscode-linux-x64-${{ github.run_attempt }}
+          path: .dist/installed-vscode/acceptance.json
+          if-no-files-found: warn
 
       - name: Upload target VSIX
         uses: actions/upload-artifact@v4
@@ -184,3 +245,12 @@ jobs:
           name: ferret-vscode-${{ matrix.target }}
           path: extensions/vscode/dist/ferret-vscode-*-${{ matrix.target }}.vsix
           if-no-files-found: error
+
+  conformance-report:
+    needs: [conformance-plan, editor-packages]
+    if: always() && inputs.plan-artifact == '' && needs.conformance-plan.result == 'success'
+    uses: ./.github/workflows/conformance-report.yml
+    with:
+      commit: ${{ inputs.commit || github.sha }}
+      plan-artifact: ${{ needs.conformance-plan.outputs.artifact }}
+      report-name: vscode

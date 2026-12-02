@@ -4,10 +4,15 @@ inputs:
   write:
     description: Whether this job is the designated cache writer
     default: 'false'
+outputs:
+  hit:
+    description: Whether the exact dependency cache was restored
+    value: ${{ steps.cache.outputs.hit }}
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/dependency-cache
+    - id: cache
+      uses: ./.github/actions/dependency-cache
       with:
         key: editorium-ferretd-v1-${{ hashFiles('ferretd.json') }}
         cross-os: 'true'

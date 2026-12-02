@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"runtime"
+	"slices"
 
 	"github.com/MontFerret/editorium/tools/editorium/internal/conformance"
 )
@@ -14,8 +16,54 @@ func runConformanceSuite(ctx context.Context, root string, editors []string) err
 	if os.Getenv("SUITE") != "conformance" {
 		return fmt.Errorf("unknown test suite %q (CASE requires SUITE=conformance)", os.Getenv("SUITE"))
 	}
-	if !conformance.Matches(os.Getenv("CASE")) {
-		return fmt.Errorf("no conformance case matches %q", os.Getenv("CASE"))
+	selection := os.Getenv("CASE")
+	if !conformance.Matches(selection) {
+		return fmt.Errorf("no conformance case matches %q", selection)
 	}
-	return runCommand(ctx, filepath.Join(root, "tools", "editorium"), []string{"EDITORIUM_TEST_EDITORS=" + strings.Join(editors, ",")}, "go", "test", "-tags=conformance", "-count=1", "-timeout=30m", "-v", "-run", "^TestEditorConformance$", ".")
+	return runLocalConformance(ctx, root, editors, selection, false)
+}
+
+func runLocalConformance(ctx context.Context, root string, editors []string, selection string, preflight bool) error {
+	profile := conformance.Development
+	if preflight {
+		profile = conformance.Release
+	}
+	plan, err := buildConformancePlan(ctx, root, profile, editors, selection, preflight)
+	if err != nil {
+		return err
+	}
+	base := filepath.Join(root, ".dist", "conformance")
+	if err := os.MkdirAll(base, 0700); err != nil {
+		return err
+	}
+	directory, err := os.MkdirTemp(base, string(profile)+"-")
+	if err != nil {
+		return err
+	}
+	if err := writeQualificationJSON(filepath.Join(directory, "plan.json"), plan); err != nil {
+		return err
+	}
+	results := filepath.Join(directory, "results")
+	if err := os.Mkdir(results, 0700); err != nil {
+		return err
+	}
+	for _, worker := range plan.Workers {
+		err = errors.Join(err, runConformanceWorker(ctx, root, plan, worker.ID, filepath.Join(results, worker.ID)))
+	}
+	return errors.Join(err, reportConformance(context.WithoutCancel(ctx), root, plan, results, filepath.Join(directory, "report"), true))
+}
+
+func enforcedConformanceEditors(editors []string) []string {
+	if !slices.ContainsFunc(qualificationHosts(), func(host vscodeTarget) bool {
+		return host.Platform == runtime.GOOS && host.Architecture == runtime.GOARCH
+	}) {
+		return nil
+	}
+	var enforced []string
+	for _, editor := range editors {
+		if integration, ok := conformanceAdapter(editor); ok && integration.Enforced {
+			enforced = append(enforced, editor)
+		}
+	}
+	return enforced
 }

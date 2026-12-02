@@ -1,6 +1,6 @@
 # CI dependency caches
 
-Editor validation runs on pull requests and relevant pushes to `main`. Draft
+Editorium validation selects affected editors in Go on pull requests and pushes to `main`. Draft
 pull requests get the same checks. Reusable release qualification runs the
 existing tests, packaging, and artifact checks for the tagged revision.
 
@@ -14,7 +14,7 @@ On a miss, the job acquires dependencies from their declared upstreams.
 | --- | --- | --- |
 | npm content-addressed downloads | OS, architecture, Node major, npm lockfile | VS Code test or target package job on each platform |
 | Go module proxy downloads and checksum data | OS, architecture, tooling and fixture module manifests and sums | JetBrains test or VS Code target package job on each platform |
-| Gradle module artifacts and resolution metadata | OS, architecture, wrapper and dependency declarations | JetBrains test on each platform |
+| Gradle module artifacts and resolution metadata | OS, architecture, wrapper, dependency declarations and test IDE version | JetBrains test on each platform |
 | ferretd release archives and checksums | `ferretd.json` | JetBrains package job |
 | VS Code test archives | Platform and Microsoft SHA-256 | VS Code test or Linux x64 installed smoke job |
 
@@ -94,3 +94,10 @@ Recheck after the default seven-day inactivity window to distinguish
 superseded entries from steady-state use. The target is under 8 GB with the
 active keys present. GitHub evicts least recently accessed entries when the
 repository reaches its cache limit.
+
+
+The conformance summary records cache hits exposed by the existing actions.
+The worker reuses the staged editor, verifies and acquires its daemon once,
+and builds one Wire fixture binary if a selected scenario needs it. Report
+case initialization, execution, and cleanup separately from worker setup.
+Use the same candidate revision and runner labels for cold and warm samples.
