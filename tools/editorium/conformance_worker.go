@@ -58,7 +58,9 @@ func runConformanceWorker(ctx context.Context, root string, plan conformance.Pla
 	}
 	if adapter.Prepare != nil {
 		started := time.Now()
-		err := adapter.Prepare(ctx, root)
+		prepared, cancel := context.WithTimeout(ctx, 12*time.Minute)
+		err := adapter.Prepare(prepared, root)
+		cancel()
 		record.EditorBuildMS = time.Since(started).Milliseconds()
 		if err != nil {
 			return err

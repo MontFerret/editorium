@@ -34,6 +34,7 @@ jobs:
         with:
           artifact-ids: ${{ inputs.plan-artifact }}
           path: .dist/conformance/plan
+          merge-multiple: true
       - name: Download worker evidence
         id: results
         uses: actions/download-artifact@v4

@@ -24,8 +24,17 @@ func runtimeCases() []Case {
 	debug := append(append([]string{}, run...), "open", "breakpoint", "launch", "locals", "stop", "runtime.reload")
 	transitions := []string{identity, inspect, held, recovered}
 	transition := func(id string, change runtimeChange, active bool) Case {
+		aspect := 2
+		if active {
+			aspect = 1
+			if change == changePath {
+				aspect = 0
+			}
+		}
 		return makeCase(id, func(s *runtimeSession) error { return runtimeTransition(s, change, active) },
-			transitions, debug, "runtime.config-change", "runtime.reload")
+			transitions, debug, "runtime.config-change", "runtime.reload").
+			observing("runtime.config-change", aspect).
+			observing("runtime.reload", 0)
 	}
 	return []Case{
 		makeCase("runtime.configure", runtimeConfigure, []string{identity}, run),
@@ -37,7 +46,7 @@ func runtimeCases() []Case {
 		transition("runtime.config-change.contents.run-first", runFirst, true),
 		transition("runtime.config-change.contents.idle.run-first", runFirst, false),
 		transition("runtime.config-change.contents.idle.debug-first", debugFirst, false),
-		makeCase("runtime.reload", runtimeFailedReload, []string{identity}, append(run, "runtime.reload")),
+		makeCase("runtime.reload", runtimeFailedReload, []string{identity}, append(run, "runtime.reload")).observing("runtime.reload", 1),
 		makeCase("runtime.unavailable", runtimeUnavailable, []string{identity, inspect}, debug),
 		makeCase("runtime.reconnect", runtimeReconnect, []string{held, recovered}, append(run, "runtime.reload")),
 	}

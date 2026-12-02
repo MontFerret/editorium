@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/MontFerret/editorium/tools/editorium/internal/conformance"
 )
@@ -26,6 +28,7 @@ var conformanceIntegrations = []conformanceIntegration{
 		Policy:   func() conformance.Policy { return commonConformancePolicy("jetbrains", "2026.2.0.1@IU-262.8665.337") },
 		Profile:  jetbrainsConformanceProfile,
 		Host:     jetbrainsConformanceHost,
+		Prepare:  prepareJetBrainsConformance,
 	},
 	{
 		Name:     "vscode",
@@ -66,16 +69,22 @@ func vscodeConformanceProfile(root string) (string, string, error) {
 	return pin.Version + "@" + pin.Commit, pin.Version, nil
 }
 
+var jetbrainsTestIDE = regexp.MustCompile(`(?m)^\s*intellijIdea\("([^"]+)"\)\s*$`)
+
 func jetbrainsConformanceProfile(root string) (string, string, error) {
-	version, err := jetbrainsProperty(root, "testIdeVersion")
+	data, err := os.ReadFile(filepath.Join(jetbrainsPackageRoot(root), "build.gradle.kts"))
 	if err != nil {
 		return "", "", err
+	}
+	pins := jetbrainsTestIDE.FindAllSubmatch(data, -1)
+	if len(pins) != 1 {
+		return "", "", fmt.Errorf("JetBrains Gradle dependencies must pin one test IDE")
 	}
 	build, err := jetbrainsProperty(root, "testIdeBuild")
 	if err != nil {
 		return "", "", err
 	}
-	return version + "@" + build, build, nil
+	return string(pins[0][1]) + "@" + build, build, nil
 }
 
 func commonConformancePolicy(editor, exceptionVersion string) conformance.Policy {

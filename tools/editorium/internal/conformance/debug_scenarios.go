@@ -20,16 +20,20 @@ func debuggerCases() []Case {
 	}
 	loss := wire("suspended-host-loss", []string{"debugger.suspended-host-loss", "debugger.lifecycle"}, "breakpoint-inspection.fql", debugHostLoss, "runtime.reload")
 	loss.files = append(loss.files, dir+"recovered.fql")
+	loss = loss.observing("debugger.lifecycle", 1)
 	return []Case{
-		wire("wire.completion", []string{"debugger.lifecycle", "debugger.breakpoint"}, "breakpoint-inspection.fql", debugWireCompletion),
+		wire("wire.completion", []string{"debugger.lifecycle", "debugger.breakpoint"}, "breakpoint-inspection.fql", debugWireCompletion).
+			observing("debugger.lifecycle", 0, 1).observing("debugger.breakpoint", 0),
 		add("frames-and-inspection", []string{"debugger.frames", "debugger.locals", "debugger.parameters", "debugger.evaluate", "debugger.nested"},
-			false, dir+"frames.fql", debugFrames, "debug.frames", "debug.selectFrame", "debug.evaluate", "debug.expand"),
-		add("control", []string{"debugger.lifecycle", "debugger.breakpoint", "debugger.control"}, false, dir+"control.fql", debugControl, "debug.frames"),
+			false, dir+"frames.fql", debugFrames, "debug.frames", "debug.selectFrame", "debug.evaluate", "debug.expand").
+			observing("debugger.frames", 0, 1).observing("debugger.locals", 0, 1),
+		add("control", []string{"debugger.lifecycle", "debugger.breakpoint", "debugger.control"}, false, dir+"control.fql", debugControl, "debug.frames").
+			observing("debugger.lifecycle", 0, 1).observing("debugger.breakpoint", 0, 1),
 		add("watch", []string{"debugger.watch"}, false, dir+"watch.fql", debugWatch, "debug.watch.add", "debug.watch.read", "debug.watch.remove", "debug.expand"),
 		wire("collection-kinds", []string{"debugger.collection-kinds"}, dir+"collections.fql", debugCollectionKinds, "debug.expand"),
 		wire("unknown-size", []string{"debugger.unknown-size"}, dir+"unknown.fql", debugUnknownSizes, "debug.expand"),
-		wire("lazy-pages.wire", []string{"debugger.lazy-pages"}, dir+"large.fql", debugWirePages, "debug.expand", "debug.capabilities"),
-		add("lazy-pages.local", []string{"debugger.lazy-pages"}, false, dir+"local-pages.fql", debugLocalPages, "debug.expand"),
+		wire("lazy-pages.wire", []string{"debugger.lazy-pages"}, dir+"large.fql", debugWirePages, "debug.expand", "debug.capabilities").observing("debugger.lazy-pages", 0),
+		add("lazy-pages.local", []string{"debugger.lazy-pages"}, false, dir+"local-pages.fql", debugLocalPages, "debug.expand").observing("debugger.lazy-pages", 1),
 		wire("stale-inspection", []string{"debugger.stale-inspection"}, dir+"stale.fql", debugStale, "debug.expand", "debug.evaluate", "debug.inspection.start", "debug.inspection.release", "debug.watch.add", "debug.watch.read", "debug.watch.remove"),
 		loss,
 	}

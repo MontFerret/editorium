@@ -18,7 +18,7 @@ func summaryMarkdown(report Report) string {
 	if plan.WorkingCopy || plan.Preflight || plan.Selection != "" {
 		fmt.Fprintf(&out, "Scoped evidence (working copy %t, release preflight %t, selection %q).\n\n", plan.WorkingCopy, plan.Preflight, plan.Selection)
 	}
-	fmt.Fprintf(&out, "Complete qualification: **%t** · Gate passed: **%t**\n\n", report.Qualified, report.GatePassed)
+	fmt.Fprintf(&out, "Required profile satisfied: **%t** · Gate passed: **%t**\n\n", report.Qualified, report.GatePassed)
 	out.WriteString("| Editor | Host | Mode | Passed | Failed | Blocked | Not executed | Unsupported | Not implemented | Accepted gaps |\n| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
 	for _, worker := range plan.Workers {
 		counts, exceptions := make(map[Outcome]int), 0

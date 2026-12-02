@@ -32,11 +32,11 @@ func executionCases() []Case {
 		makeCase("result", "result", false, []string{localSource, "results.fql", "no-return.fql"}, executionResults),
 		makeCase("compile-failure", "compile-failure", true, []string{"invalid.fql"}, executionCompileFailure, "document.edit"),
 		makeCase("runtime-failure", "runtime-failure", true, []string{"missing.fql", "division.fql", "wire-error.fql", wireSource, localSource}, executionRuntimeFailure),
-		makeCase("cancel.startup", "cancel", true, []string{blockSource, wireSource}, executionCancelStartup, "execution.stop"),
-		makeCase("cancel.active", "cancel", true, []string{blockSource, wireSource}, executionCancelActive, "execution.stop"),
+		makeCase("cancel.startup", "cancel", true, []string{blockSource, wireSource}, executionCancelStartup, "execution.stop").observing("execution.cancel", 0),
+		makeCase("cancel.active", "cancel", true, []string{blockSource, wireSource}, executionCancelActive, "execution.stop").observing("execution.cancel", 1),
 		makeCase("isolation.run-debug", "isolation", true, []string{"breakpoint-inspection.fql", blockSource}, executionIsolationDebug,
-			"open", "discover", "select", "breakpoint", "launch", "locals", "stop", "execution.stop"),
-		makeCase("isolation.run-run", "isolation", true, []string{blockSource, "sibling.fql"}, executionIsolationRuns, "execution.stop"),
+			"open", "discover", "select", "breakpoint", "launch", "locals", "stop", "execution.stop").observing("execution.isolation", 0),
+		makeCase("isolation.run-run", "isolation", true, []string{blockSource, "sibling.fql"}, executionIsolationRuns, "execution.stop").observing("execution.isolation", 1),
 	}
 }
 

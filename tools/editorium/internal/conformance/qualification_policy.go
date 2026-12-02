@@ -146,60 +146,19 @@ func (c Case) Coverage() []Coverage {
 		if !slices.Contains(c.contracts, behavior.ID) {
 			continue
 		}
-		switch behavior.ID {
-		case "runtime.discover", "runtime.select-named":
-			if c.ID == CaseID {
-				// The legacy debugger case is a smoke probe for these contracts.
-				coverage = append(coverage, Coverage{Contract: behavior.ID})
-				continue
+		observations, explicit := c.observations[behavior.ID]
+		var aspects []string
+		if !explicit && len(behavior.Aspects) == 1 {
+			aspects = behavior.Aspects
+		}
+		for _, index := range observations {
+			if index >= 0 && index < len(behavior.Aspects) {
+				aspects = append(aspects, behavior.Aspects[index])
 			}
 		}
-		aspects := behavior.Aspects
-		if len(aspects) > 1 {
-			index := sharedAspectIndex(behavior.ID, c.ID)
-			aspects = aspects[index : index+1]
-		}
-
 		coverage = append(coverage, Coverage{behavior.ID, aspects})
 	}
 	return coverage
-}
-
-func sharedAspectIndex(contract, scenario string) int {
-	switch contract {
-	case "execution.cancel":
-		if scenario == "execution.cancel.active" {
-			return 1
-		}
-	case "execution.isolation":
-		if scenario == "execution.isolation.run-run" {
-			return 1
-		}
-	case "runtime.config-change":
-		switch scenario {
-		case "runtime.config-change.contents", "runtime.config-change.contents.run-first":
-			return 1
-		case "runtime.config-change.contents.idle.run-first", "runtime.config-change.contents.idle.debug-first":
-			return 2
-		}
-	case "runtime.reload", "debugger.frames", "debugger.locals":
-		if scenario == "runtime.reload" || scenario == "debugger.frames-and-inspection" {
-			return 1
-		}
-	case "debugger.lifecycle":
-		if scenario == "debugger.wire.completion" {
-			return 1
-		}
-	case "debugger.breakpoint":
-		if scenario == "debugger.control" {
-			return 1
-		}
-	case "debugger.lazy-pages":
-		if scenario == "debugger.lazy-pages.local" {
-			return 1
-		}
-	}
-	return 0
 }
 
 func ValidatePolicy(cases []Case, policy Policy) error {
@@ -223,8 +182,23 @@ func ValidatePolicy(cases []Case, policy Policy) error {
 		}
 		seen[scenario.ID] = true
 		for _, contract := range scenario.contracts {
-			if _, ok := known[contract]; !ok {
+			behavior, ok := known[contract]
+			if !ok {
 				return fmt.Errorf("scenario %s names unknown contract %s", scenario.ID, contract)
+			}
+			aspects, explicit := scenario.observations[contract]
+			if len(behavior.Aspects) > 1 && !explicit {
+				return fmt.Errorf("scenario %s must declare the aspects of %s", scenario.ID, contract)
+			}
+			for _, index := range aspects {
+				if index < 0 || index >= len(behavior.Aspects) {
+					return fmt.Errorf("scenario %s names an unknown aspect of %s", scenario.ID, contract)
+				}
+			}
+		}
+		for contract := range scenario.observations {
+			if !slices.Contains(scenario.contracts, contract) {
+				return fmt.Errorf("scenario %s observes undeclared contract %s", scenario.ID, contract)
 			}
 		}
 		requirement, err := scenarioRequirement(scenario, policy)

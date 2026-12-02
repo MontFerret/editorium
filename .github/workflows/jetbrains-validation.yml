@@ -124,6 +124,7 @@ jobs:
         with:
           artifact-ids: ${{ inputs.plan-artifact || needs.conformance-plan.outputs.artifact }}
           path: .dist/conformance/plan
+          merge-multiple: true
 
       - name: Run shared conformance
         shell: bash

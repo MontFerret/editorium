@@ -16,7 +16,7 @@ inputs:
 outputs:
   hit:
     description: Whether the exact key was restored
-    value: ${{ steps.trusted.outputs.cache-hit || steps.read-only.outputs.cache-hit }}
+    value: ${{ steps.trusted.outputs.cache-hit || steps.read-only.outputs.cache-hit || 'false' }}
 runs:
   using: composite
   steps:
