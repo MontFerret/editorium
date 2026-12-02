@@ -736,8 +736,22 @@ Their native evidence and reconsideration conditions are shown in the report.
 Propose an exception in a policy change with a contract, editor version,
 platform, rationale, evidence, and retirement condition. Retire it when the
 shared observation is available or revisit it when the test version changes.
-Windows debugger navigation requires a passing native attempt. The optional
-signature-help and document-symbol actions retain their inventory evidence.
+The optional signature-help and document-symbol actions retain their
+inventory evidence.
+
+### Hosted observation record
+
+Both Windows drivers passed the complete shared suite, including frame selection
+and source navigation, on their respective reruns. VS Code and JetBrains also
+each passed their macOS workers on separate revisions. Each result applies to
+its own manifest and revision. [VS Code Windows and macOS](https://github.com/MontFerret/editorium/actions/runs/46974330451) · [JetBrains Windows](https://github.com/MontFerret/editorium/actions/runs/46969369506) · [JetBrains macOS](https://github.com/MontFerret/editorium/actions/runs/46972194330)
+
+Two JetBrains Linux runs recorded duplicate native highlights for a single
+diagnostic in `language.diagnostics`, and an IntelliJ project-disposal error
+from the LSP client manager in `language.file-recognition`. Reproduce the
+diagnostic synchronization and project shutdown independently before activating
+the JetBrains gate. Earlier dependency rate limits and runner cancellations
+also left required cells unverified. [First Linux observation](https://github.com/MontFerret/editorium/actions/runs/46969369506) · [Second Linux observation](https://github.com/MontFerret/editorium/actions/runs/46973703721)
 
 ## Repository integration and roadmap
 
