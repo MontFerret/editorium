@@ -504,6 +504,9 @@ export class NativeDebugSession {
     if (!inspection || inspection.id !== id || !inspection.sequence) throw new Error('No matching held inspection');
     const delivered = this.tracker.since(this.tracker.cursor(), m => m.command === 'variables' && m.request_seq === inspection.sequence);
     const [scope, name] = this.heldPath!;
+    // The previous gesture focused Watch. Make the Variables viewport visible
+    // while the obsolete reply is still held, especially in smaller windows.
+    await vscode.commands.executeCommand('workbench.debug.action.focusVariablesView');
     const capture = await this.tree.observeVariable(scope!, name!);
     try {
       this.gate!.release();
