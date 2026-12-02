@@ -381,6 +381,13 @@ export class NativeDebugSession {
     try { await firstChild.waitFor(); }
     catch (error) { throw new Error(String(error) + ' native window ' + JSON.stringify(await this.tree.rows(pane).evaluateAll(rows =>
       rows.map(el => [el.getAttribute('data-index'), el.getAttribute('aria-level'), el.textContent?.slice(0, 45)])))); }
+    if (rendered) {
+      // Give short lists the full viewport before checking their native order.
+      await firstChild.evaluate(async row => {
+        row.scrollIntoView({ block: 'start' });
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      });
+    }
     const visible = await this.tree.childrenAt(pane, parentIndex, parentDepth);
     if (rendered && (visible.length !== variables.length || visible.some((row, i) => row.name !== variables[i]!.name))) {
       throw new Error('Native children of ' + target.path.join('.') + ': ' + JSON.stringify(visible) +
