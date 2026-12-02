@@ -25,8 +25,17 @@ runs:
       with:
         key: editorium-vscode-archive-v1-${{ steps.select.outputs.key }}
         path: ${{ steps.select.outputs.archive }}
-        write: 'true'
 
     - id: stage
       shell: bash
       run: go -C tools/editorium run . ci-vscode-distribution stage "$RUNNER_TEMP/editorium-vscode" >> "$GITHUB_OUTPUT"
+
+
+    - name: Retain verified dependency cache
+      if: steps.cache.outputs.hit != 'true'
+      uses: ./.github/actions/dependency-cache
+      with:
+        operation: save
+        key: ${{ steps.cache.outputs.key }}
+        path: ${{ steps.select.outputs.archive }}
+        write: 'true'

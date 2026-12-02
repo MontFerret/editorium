@@ -6,7 +6,7 @@ existing tests, packaging, and artifact checks for the tagged revision.
 
 ## Cache contents and ownership
 
-Successful default-branch validation jobs populate exact, versioned keys.
+Designated default-branch validation jobs populate exact, versioned keys after the dependency inputs are acquired or verified. Gradle snapshots are saved after successful native tests.
 Pull requests, CodeQL, and release qualification use restore-only operations.
 On a miss, the job acquires dependencies from their declared upstreams.
 
@@ -96,7 +96,7 @@ active keys present. GitHub evicts least recently accessed entries when the
 repository reaches its cache limit.
 
 
-The conformance summary records cache hits exposed by the existing actions.
+The conformance summary records exact cache hits and misses. The wrappers use explicit cache saves after acquisition or verification. A trusted runner showed that nested cache post steps lost their path input and saved nothing.
 The worker reuses the staged editor, verifies and acquires its daemon once,
 and builds one Wire fixture binary if a selected scenario needs it. Report
 case initialization, execution, and cleanup separately from worker setup.

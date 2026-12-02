@@ -1,5 +1,5 @@
-name: Restore dependency cache
-description: Restore an exact cache key and allow successful trusted validation jobs to populate misses.
+name: Manage an exact dependency cache
+description: Restore dependency inputs and save verified cache content from designated trusted jobs.
 inputs:
   key:
     description: Exact versioned dependency key
@@ -7,6 +7,9 @@ inputs:
   path:
     description: Paths to cache
     required: true
+  operation:
+    description: Restore or explicitly save the cache
+    default: restore
   write:
     description: Whether this job is the designated writer
     default: 'false'
@@ -14,23 +17,26 @@ inputs:
     description: Whether the archive may be shared across operating systems
     default: 'false'
 outputs:
+  key:
+    description: Exact cache key for a subsequent save
+    value: ${{ inputs.key }}
   hit:
     description: Whether the exact key was restored
-    value: ${{ steps.trusted.outputs.cache-hit || steps.read-only.outputs.cache-hit || 'false' }}
+    value: ${{ steps.restore.outputs.cache-hit || 'false' }}
 runs:
   using: composite
   steps:
-    - id: trusted
-      if: inputs.write == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-      uses: actions/cache@v5
+    - id: restore
+      if: inputs.operation == 'restore'
+      uses: actions/cache/restore@v5
       with:
         key: ${{ inputs.key }}
         path: ${{ inputs.path }}
         enableCrossOsArchive: ${{ inputs.cross-os }}
 
-    - id: read-only
-      if: steps.trusted.outcome == 'skipped'
-      uses: actions/cache/restore@v5
+    - name: Save trusted dependency inputs
+      if: inputs.operation == 'save' && inputs.write == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      uses: actions/cache/save@v5
       with:
         key: ${{ inputs.key }}
         path: ${{ inputs.path }}

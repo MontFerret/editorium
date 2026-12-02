@@ -87,8 +87,6 @@ jobs:
       - name: Set up Gradle dependencies
         id: gradle
         uses: ./.github/actions/gradle-dependencies
-        with:
-          write: 'true'
 
       - name: Set up Go dependencies
         id: godeps
@@ -168,6 +166,7 @@ jobs:
         uses: ./.github/actions/gradle-dependencies
         with:
           operation: snapshot
+          write: 'true'
 
       - name: Preserve test reports
         if: failure()
@@ -205,9 +204,8 @@ jobs:
         uses: ./.github/actions/go-dependencies
 
       - name: Restore ferretd archives
+        id: ferretd-package
         uses: ./.github/actions/ferretd-cache
-        with:
-          write: 'true'
 
       - *release-still-absent
 
@@ -232,6 +230,13 @@ jobs:
 
       - name: Recheck package contents
         run: make package-check jetbrains
+
+      - name: Retain verified daemon archives
+        if: steps.ferretd-package.outputs.hit != 'true'
+        uses: ./.github/actions/ferretd-cache
+        with:
+          operation: save
+          write: 'true'
 
       - name: Upload Plugin Verifier reports
         if: always()

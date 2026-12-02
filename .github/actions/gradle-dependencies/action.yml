@@ -2,7 +2,7 @@ name: Restore or snapshot Gradle dependencies
 description: Retain Gradle module artifacts and resolution metadata in a platform-specific cache.
 inputs:
   operation:
-    description: Restore the cached modules or collect a snapshot for the post-job save
+    description: Restore the cached modules or collect and save a snapshot
     default: restore
   write:
     description: Whether this job is the designated cache writer
@@ -26,7 +26,6 @@ runs:
       with:
         key: editorium-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('extensions/jetbrains/gradle/wrapper/gradle-wrapper.properties', 'extensions/jetbrains/settings.gradle.kts', 'extensions/jetbrains/build.gradle.kts') }}
         path: ${{ runner.temp }}/editorium-gradle-modules
-        write: ${{ inputs.write }}
 
     - name: Copy Gradle dependency files
       if: inputs.operation == 'snapshot' || steps.cache.outputs.hit == 'true'
@@ -34,3 +33,13 @@ runs:
       env:
         GRADLE_CACHE_OPERATION: ${{ inputs.operation }}
       run: node "$GITHUB_ACTION_PATH/snapshot.mjs" "$GRADLE_CACHE_OPERATION"
+
+
+    - name: Retain completed Gradle dependency snapshot
+      if: inputs.operation == 'snapshot'
+      uses: ./.github/actions/dependency-cache
+      with:
+        operation: save
+        key: editorium-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('extensions/jetbrains/gradle/wrapper/gradle-wrapper.properties', 'extensions/jetbrains/settings.gradle.kts', 'extensions/jetbrains/build.gradle.kts') }}
+        path: ${{ runner.temp }}/editorium-gradle-modules
+        write: ${{ inputs.write }}

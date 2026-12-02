@@ -1,6 +1,9 @@
 name: Restore pinned ferretd archives
 description: Restore compressed daemon releases and their upstream checksum manifests.
 inputs:
+  operation:
+    description: Restore or save verified archives
+    default: restore
   write:
     description: Whether this job is the designated cache writer
     default: 'false'
@@ -14,6 +17,7 @@ runs:
     - id: cache
       uses: ./.github/actions/dependency-cache
       with:
+        operation: ${{ inputs.operation }}
         key: editorium-ferretd-v1-${{ hashFiles('ferretd.json') }}
         cross-os: 'true'
         path: |
