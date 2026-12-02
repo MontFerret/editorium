@@ -1,6 +1,6 @@
 # Editorium conformance testing
 
-The opt-in conformance suite runs seven language cases and one Wire debugger case against the production VS Code and JetBrains integrations. Go owns the fixtures, expected observations, deadlines and assertions. Each case opens a fresh native editor host and workspace.
+The opt-in conformance suite covers language, debugging, execution, and runtime management against the production VS Code and JetBrains integrations. Go owns the fixtures, expected observations, deadlines and assertions. Each case opens a fresh native editor host and workspace.
 
 The original 44-contract audit covered commit `66f68f1`. Its native test references remain in the inventory below. The debugger and language qualification records identify the builds and hosts used for shared testing.
 

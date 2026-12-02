@@ -30,6 +30,9 @@ embedded-application queries with the current-host daemon.
 
 ## Repository commands
 
+Use the [local verification guide](docs/development.md#verification) to choose checks and
+[REVIEW.md](REVIEW.md) to review and report the change.
+
 See [CI dependency caches](docs/ci-caching.md) for validation triggers, cache
 warming, and storage measurement.
 
