@@ -3,11 +3,8 @@ const pendingDiagnostics = [
   'Use Ferret: Reload Runtimes to adopt the saved runtime configuration.',
 ];
 const unavailableWireRuntime = /^runtime "([^"\r\n]+)": connect runtime "\1": runtime unavailable$/;
-const transportClose = [
-  /^write tcp [^\r\n]+: write: broken pipe$/,
-  /^write tcp [^\r\n]+: wsasend: An existing connection was forcibly closed by the remote host\.$/,
-  /^write tcp [^\r\n]+: wsasend: An established connection was aborted by the software in your host machine\.$/,
-];
+// The fixture uses IPv4 loopback. The operating system supplies the final socket error text.
+const transportClose = /^write tcp 127\.0\.0\.1:\d+->127\.0\.0\.1:\d+: (?:write|wsasend): [^\r\n]+$/;
 
 export function requireDebugDiagnostic(name: string, messages: readonly string[]): string {
   const diagnostic = messages[0];
@@ -32,7 +29,7 @@ export async function observeDebugStart(
     const [headline = '', ...lines] = diagnostic.split('\n');
     const detail = lines.join('\n');
     const unavailable = unavailableWireRuntime.test(headline) &&
-      (!detail || detail.startsWith('connection error: ') || transportClose.some(pattern => pattern.test(detail)));
+      (!detail || detail.startsWith('connection error: ') || transportClose.test(detail));
     if (!pendingDiagnostics.includes(diagnostic) && !unavailable) throw error;
     return { started: false, dialogDiagnostic: diagnostic };
   }
