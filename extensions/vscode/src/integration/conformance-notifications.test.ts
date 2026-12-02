@@ -63,13 +63,19 @@ suite('Conformance notification observer', () => {
   test('accepts a known native debug dialog and preserves other launch exceptions', async () => {
     const prefix = 'DialogService: refused to show dialog in tests. Contents: ';
     const offlineDialog = 'runtime "Offline": connect runtime "Offline": runtime unavailable\nconnection error: EOF';
-    for (const diagnostic of [reload, offlineDialog]) {
+    const linuxOfflineDialog = 'runtime "Offline": connect runtime "Offline": runtime unavailable\n'
+      + 'write tcp 127.0.0.1:56220->127.0.0.1:42849: write: broken pipe';
+    for (const diagnostic of [reload, offlineDialog, linuxOfflineDialog]) {
       assert.deepEqual(await observeDebugStart(async () => {
         throw new Error(prefix + prefix + diagnostic);
       }), { started: false, dialogDiagnostic: diagnostic });
     }
 
-    for (const unexpected of [new Error(reload), new Error(prefix + 'Unexpected adapter failure: runtime unavailable')]) {
+    for (const unexpected of [
+      new Error(reload),
+      new Error(prefix + 'Unexpected adapter failure: runtime unavailable'),
+      new Error(prefix + linuxOfflineDialog.replace('connect runtime "Offline"', 'connect runtime "Other"')),
+    ]) {
       await assert.rejects(observeDebugStart(async () => { throw unexpected; }), error => error === unexpected);
     }
   });

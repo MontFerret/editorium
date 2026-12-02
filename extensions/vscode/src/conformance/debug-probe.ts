@@ -2,7 +2,7 @@ const pendingDiagnostics = [
   'The runtime configuration file changed or became unreadable. Use Ferret: Reload Runtimes.',
   'Use Ferret: Reload Runtimes to adopt the saved runtime configuration.',
 ];
-const unavailableWireRuntime = /^runtime "([^"\r\n]+)": connect runtime "\1": runtime unavailable(?:\nconnection error: [\s\S]+)?$/;
+const unavailableWireRuntime = /^runtime "([^"\r\n]+)": connect runtime "\1": runtime unavailable(?:\n(?:connection error: [\s\S]+|write tcp [^\r\n]+: write: broken pipe))?$/;
 
 export function requireDebugDiagnostic(name: string, messages: readonly string[]): string {
   const diagnostic = messages[0];

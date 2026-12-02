@@ -101,3 +101,10 @@ The worker reuses the staged editor, verifies and acquires its daemon once,
 and builds one Wire fixture binary if a selected scenario needs it. Report
 case initialization, execution, and cleanup separately from worker setup.
 Use the same candidate revision and runner labels for cold and warm samples.
+
+
+JetBrains compiles the test classes once before opening a conformance case.
+The single-use Gradle process uses the same 3 GiB heap, 1 GiB metaspace and
+two-worker limit as CodeQL's traced build. This budget prevents the cold
+Kotlin compilation failure observed with Gradle's default 512 MiB heap.
+Each case still launches an isolated IDE sandbox.

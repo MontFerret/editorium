@@ -50,7 +50,11 @@ func prepareJetBrainsConformance(ctx context.Context, root string) (err error) {
 
 func jetbrainsConformanceGradle(root, tmp, task string) (*exec.Cmd, func() ([]int, error), error) {
 	dir := jetbrainsPackageRoot(root)
-	args := []string{"--no-daemon", "--no-configuration-cache", "--console=plain", "-Pkotlin.compiler.execution.strategy=in-process", task}
+	// Match the traced compiler budget used by CodeQL. The default Gradle
+	// heap can exhaust itself before the first freshly compiled case.
+	args := []string{"--no-daemon", "--no-configuration-cache", "--console=plain", "--max-workers=2",
+		"-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g",
+		"-Pkotlin.compiler.execution.strategy=in-process", task}
 	if runtime.GOOS == "windows" {
 		cmd := exec.Command("cmd.exe", append([]string{"/d", "/c", "gradlew.bat"}, args...)...)
 		cmd.Dir = dir
