@@ -4,6 +4,34 @@ The opt-in conformance suite covers language, debugging, execution, and runtime 
 
 The original 44-contract audit covered commit `66f68f1`. Its native test references remain in the inventory below. The debugger and language qualification records identify the builds and hosts used for shared testing.
 
+## Architecture at a glance
+
+Each selected case runs independently in a fresh native editor host. The branches below represent alternative attempts, not a shared editor session or Wire application.
+
+```mermaid
+flowchart TD
+    CLI["make test · SUITE=conformance"] --> Go["Go runner: catalog, scenarios, assertions, deadlines"]
+    Go --> VS["VS Code attempt: Mocha host and native driver"]
+    Go --> JB["JetBrains attempt: Gradle platform test and native driver"]
+    subgraph V["Isolated VS Code attempt"]
+        VS --> VP["Production extension and editor APIs"]
+        VP --> VD["Pinned ferretd"]
+        VD --> VW["Wire fixture, if required"]
+    end
+    subgraph J["Isolated JetBrains attempt"]
+        JB --> JP["Production plugin and IDE APIs"]
+        JP --> JD["Pinned ferretd"]
+        JD --> JW["Wire fixture, if required"]
+    end
+    VS -.->|Native observations| Go
+    JB -.->|Native observations| Go
+    VW -.->|Fixture events| Go
+    JW -.->|Fixture events| Go
+    Go --> E["Per-attempt results, traces, logs and cleanup evidence"]
+```
+
+The Go runner owns the expectations and fixture lifecycle. The authenticated loopback bridge carries native actions and observations; production integrations continue to communicate with the daemon through their normal paths. The drivers do not substitute direct protocol requests for editor gestures.
+
 ## Running the shared cases
 
 ```sh
@@ -195,6 +223,45 @@ RETURN answer
 | 4. Read the local | Read the immediate Locals row named `answer` in the selected frame. Require a numeric type and a display value that parses to `41.5`. Scope and row observations must belong to that stop. The scenario owns the expected value. |
 | 5. Stop and verify release | Stop the suspended session through the editor. Require editor session termination, exit of that specific adapter, and one `connectionClosed` and one `released` for the launch connection. Accept independent arrival orders. Keep the external application alive throughout. |
 | 6. Prove survival and finish | From the fixture side, complete a fresh Wire handshake against the same process/endpoint and close that new binding. Give it its own connection ID. A PID or open TCP port is insufficient. Finally tear down the workspace, editor and fixture, and emit the same case ID, outcome, and supporting evidence for each editor. |
+
+The sequence below shows the shared breakpoint case at the ownership boundaries. The three Stop observations are independent and may arrive in any order.
+
+```mermaid
+sequenceDiagram
+    participant G as Go scenario
+    participant N as Native driver / editor
+    participant D as ferretd (DAP child)
+    participant W as Wire fixture
+    G->>W: Start isolated application
+    W-->>G: ready
+    N->>G: Authenticate bridge and declare operations
+    G->>N: Apply config, discover and select App
+    N-->>G: Native catalog and selection
+    G->>N: Open fixture, set breakpoint, launch
+    N->>D: Native Debug launch
+    D->>W: Compile and create debug session
+    W-->>G: Correlated compile and debugSession events
+    D-->>N: Verified breakpoint and stopped event
+    N-->>G: Selected frame and stop
+    G->>N: Read native Locals
+    N-->>G: answer, numeric type, 41.5
+    Note over G: Assert value and stop identity
+    G->>N: Stop this session
+    N->>D: Native Stop
+    D->>W: Close launch binding
+    par Editor termination
+        N-->>G: Session terminated
+    and Process exit
+        N-->>G: Observed DAP child exited
+    and Wire release
+        W-->>G: connectionClosed and released
+    end
+    G->>W: Fresh client handshake and query
+    W-->>G: Result 73 and distinct binding released
+    G->>N: Shut down editor and workspace
+    G->>W: Close stdin and await exit
+    Note over G: Record outcome and cleanup evidence
+```
 
 **VS Code.** The isolated 1.95.0 workbench renders the registered Ferret Quick Pick. Playwright reads the primary label and provider detail, clicks the exact named row, then reopens the picker and reads its active item. Current-file Debug consumes that saved choice. A passive tracker pins the first stop and correlates the selected frame with the stack trace received after that stop. Resume, session termination, or a replacement stop invalidates the observation. The disposable workspace enables `debug.showVariableTypes`. The driver expands Locals and reads the rendered name, type, and display value of its immediate children. The extension host observes its actual child process closing independently of VS Code’s session termination event. The renderer selectors depend on the pinned workbench. [VS Code driver](../../extensions/vscode/src/conformance)
 
@@ -664,6 +731,23 @@ The shared case registry owns IDs, assertions, capability requirements, and appl
 | Not executed | Filtered out, cancelled before start, missing shard, or missing result. Retain the reason. Judge a filtered local run against its selection. A missing required result prevents full qualification. |
 
 Each case names the contract IDs its assertions exercise. For example, the milestone covers discovery, named selection, breakpoint, locals, and lifecycle. A required contract with no registered case appears as **not implemented**. At discovery time, enumerate expected case/editor/OS cells from the registry, policy, and integration catalog. Emit one result per attempt with case ID, editor/build, OS/architecture, revision, daemon version, outcome, duration, and evidence paths. Join expected cells to results, reject conflicting final results, and show missing jobs and optional failures explicitly. Generate both the coverage matrix (which contracts have executable cases) and the conformance matrix (how those cases ran) from these records. Archive editor logs, native test reports, bridge and fixture traces, and cleanup outcomes with failed runs.
+
+The reporting model below describes how the registry and policy determine qualification independently of what a driver claims to support. It is the reporting design, not a claim that the full cross-host qualification gate is already active.
+
+```mermaid
+flowchart TD
+    R["Case registry and contract IDs"] --> X["Expected case / editor / OS cells"]
+    P["Central capability policy"] --> X
+    I["Integration catalog"] --> X
+    A["Executed attempts and evidence"] --> J["Join expected cells to results"]
+    X --> J
+    J --> C["Coverage matrix: executable contracts"]
+    J --> M["Conformance matrix: observed outcomes"]
+    M --> Q{"All required cells passed?"}
+    Q -->|Yes| Y["Qualifies selected scope"]
+    Q -->|No| F["Qualification incomplete or failed"]
+    M --> V["Visible optional outcomes, limitations and missing results"]
+```
 
 ## Repository integration and roadmap
 
