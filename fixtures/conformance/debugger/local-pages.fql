@@ -1,0 +1,3 @@
+LET array = ARRAYS::RANGE(0, 234)
+LET dataset = (FOR n IN 0..234 RETURN n)
+RETURN [array[0], dataset[0]]

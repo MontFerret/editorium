@@ -38,4 +38,6 @@ type wireEvent struct {
 	Event, Token, Endpoint string
 	ID                     uint64
 	Root                   *string
+	Page                   *debugPageRequest
+	Reads                  *int64
 }

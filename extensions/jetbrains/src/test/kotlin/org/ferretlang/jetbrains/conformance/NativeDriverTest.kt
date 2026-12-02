@@ -8,6 +8,13 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.replaceService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.ferretlang.jetbrains.debugger.FerretDapSession
+import org.ferretlang.jetbrains.debugger.FerretDebugLauncher
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -20,7 +27,8 @@ class NativeDriverTest : HeavyPlatformTestCase() {
     override fun getProjectDirOrFile(isDirectoryBasedProject: Boolean): Path = Path.of(System.getenv("EDITORIUM_WORKSPACE"))
 
     fun testServeDriver() {
-        val domain = System.getenv("EDITORIUM_CASE").substringBefore('.')
+        val case = System.getenv("EDITORIUM_CASE")
+        val domain = case.substringBefore('.')
         if (domain == "language") {
             val content = Path.of(System.getenv("EDITORIUM_WORKSPACE"), "language")
             val root = requireNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(content))
@@ -28,7 +36,18 @@ class NativeDriverTest : HeavyPlatformTestCase() {
         }
         val runtime = domain == "runtime"
         val documents = if (domain in setOf("language", "execution", "runtime")) NativeLanguageDriver(project) else null
-        val debug = if (domain != "language") NativeDebugDriver(project, runtime) else null
+        val nativeDebugger = domain == "debugger" && case != "debugger.wire.breakpoint-inspection"
+        val debugScope = if (nativeDebugger) CoroutineScope(SupervisorJob() + Dispatchers.Default) else null
+        val adapter = debugScope?.let { scope ->
+            val observed = AtomicReference<ObservedDebugProcess>()
+            project.replaceService(FerretDebugLauncher::class.java, FerretDebugLauncher.testing(scope) { launch, listener ->
+                FerretDapSession(launch, listener, startProcess = { command ->
+                    ObservedDebugProcess(ProcessBuilder(command).start()).also(observed::set)
+                })
+            }, testRootDisposable)
+            observed
+        }
+        val debug = if (domain != "language") NativeDebugDriver(project, runtime, adapter) else null
         val socket = Socket()
         val execution = AtomicReference<NativeExecutionDriver>()
         val worker = CompletableFuture.runAsync {
@@ -61,7 +80,7 @@ class NativeDriverTest : HeavyPlatformTestCase() {
                 "language" -> requireNotNull(documents).operations
                 "execution", "runtime" -> debugOps + requireNotNull(documents).operations.filter { it.startsWith("document.") } +
                     NativeExecutionDriver.operations + if (runtime) listOf("runtime.reload", "runtime.processes") else emptyList()
-                else -> debugOps
+                else -> if (nativeDebugger) debugOps + NativeDebugSession.operations + "runtime.reload" else debugOps
             }
             send(mapOf("token" to System.getenv("EDITORIUM_TOKEN"), "protocol" to 1, "editor" to "jetbrains",
                 "version" to ApplicationInfo.getInstance().build.asString(), "operations" to operations))
@@ -100,7 +119,10 @@ class NativeDriverTest : HeavyPlatformTestCase() {
         } finally {
             socket.close()
             try { execution.get()?.close() } finally {
-                try { debug?.close() } finally { documents?.close() }
+                try { debug?.close() } finally {
+                    debugScope?.cancel()
+                    documents?.close()
+                }
             }
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         }

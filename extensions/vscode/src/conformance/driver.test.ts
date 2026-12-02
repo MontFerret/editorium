@@ -10,6 +10,7 @@ import { DebugDriver } from './debug-driver';
 import { ExecutionDriver } from './execution-driver';
 import { Workbench } from './workbench';
 import { RuntimeDiagnostics } from './runtime-diagnostics';
+import { NativeDebugSession } from './native-debug-session';
 
 suite('Shared conformance bridge', () => {
   test('serves native editor operations', async () => {
@@ -17,6 +18,7 @@ suite('Shared conformance bridge', () => {
     const language = process.env.EDITORIUM_CASE?.startsWith('language.');
     const execution = process.env.EDITORIUM_CASE?.startsWith('execution.');
     const runtime = process.env.EDITORIUM_CASE?.startsWith('runtime.');
+    const debuggerRecovery = process.env.EDITORIUM_CASE === 'debugger.suspended-host-loss';
     const [host, port] = process.env.EDITORIUM_BRIDGE!.split(':');
     const socket = connect(Number(port), host);
     await once(socket, 'connect');
@@ -48,7 +50,7 @@ suite('Shared conformance bridge', () => {
     const processes = language ? undefined : new FerretdProcesses(executable);
     let diagnostics: RuntimeDiagnostics | undefined;
     try {
-      if (runtime) diagnostics = new RuntimeDiagnostics();
+      if (runtime || debuggerRecovery) diagnostics = new RuntimeDiagnostics();
       if (!language)
         await vscode.workspace
           .getConfiguration('debug')
@@ -96,7 +98,8 @@ suite('Shared conformance bridge', () => {
               'stop',
               'shutdown',
               ...(execution || runtime ? [...LanguageDriver.operations.filter(op => op.startsWith('document.')), ...ExecutionDriver.operations] : []),
-              ...(runtime ? ['runtime.reload', 'runtime.processes'] : []),
+              ...(runtime || debuggerRecovery ? ['runtime.reload', 'runtime.processes'] : []),
+              ...NativeDebugSession.operations,
             ],
       });
       for await (const line of input) {

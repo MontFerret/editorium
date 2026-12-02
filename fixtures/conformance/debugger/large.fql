@@ -1,0 +1,2 @@
+LET results = DEMO::INSPECTED("known", 1000000)
+RETURN results

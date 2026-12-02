@@ -37,6 +37,7 @@ type result struct {
 	ElapsedMS                                                      int64
 	Executions                                                     []*executionEvidence `json:",omitempty"`
 	Runtime                                                        *runtimeEvidence     `json:",omitempty"`
+	Debugger                                                       *debugEvidence       `json:",omitempty"`
 }
 
 func Run(ctx context.Context, target Target, scenario Case) (evidence string, err error) {
@@ -116,7 +117,7 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 		}
 	}()
 	names := []string{"editor", "bridge"}
-	if scenario.wire {
+	if scenario.wire && scenario.debugger == nil {
 		names = append(names, "wire")
 	}
 	for _, name := range names {
@@ -145,7 +146,7 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 			return evidence, e
 		}
 	}
-	if scenario.wire {
+	if scenario.wire && scenario.debugger == nil {
 		app = filepath.Join(tmp, "application")
 		if e = os.Mkdir(app, 0700); e != nil {
 			return evidence, e
@@ -175,6 +176,22 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 		r.Runtime = &runtimeEvidence{}
 		runtimeFixtures = &runtimeEnvironment{tmp: tmp, evidenceDir: evidence, binary: binary, evidence: r.Runtime}
 		defer runtimeFixtures.close(cleanup)
+	}
+	var debugFixtures *runtimeEnvironment
+	if scenario.debugger != nil {
+		r.Debugger = &debugEvidence{}
+		if scenario.wire {
+			debugFixtures = &runtimeEnvironment{tmp: tmp, evidenceDir: evidence, binary: binary, evidence: &r.Debugger.Fixtures}
+			defer func() {
+				debugFixtures.close(cleanup)
+				if final := r.Debugger.ReleasedReads; final != nil {
+					app := debugFixtures.apps[0]
+					if !checkDebugReadHistory(app.evidence.Events, r.Debugger.Sessions[0].WireBinding, r.Debugger.Reads, *final) {
+						err = errors.Join(err, fmt.Errorf("provider reads outside requested pages on %s: phases %+v, final %d", app.evidence.Name, r.Debugger.Reads, *final))
+					}
+				}
+			}()
+		}
 	}
 	phase = "driver readiness"
 	listen, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -235,6 +252,12 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 		}
 	}()
 	switch {
+	case scenario.debugger != nil:
+		s := debugSession{ctx: ctx, bridge: b, workspace: workspace, phase: &phase, fixtures: debugFixtures, evidence: r.Debugger}
+		err = scenario.debugger(&s)
+		if err != nil && debugFixtures != nil {
+			err = errors.Join(err, debugFixtures.releaseBarriers())
+		}
 	case scenario.runtime != nil:
 		s := runtimeSession{
 			executionSession: executionSession{ctx: ctx, bridge: b, workspace: workspace, phase: &phase},

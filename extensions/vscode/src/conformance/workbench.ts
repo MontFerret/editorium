@@ -6,7 +6,7 @@ import type { RuntimeDiagnostics } from './runtime-diagnostics';
 const busyReload = 'Wait for Ferret Run and Debug launches to finish before reloading runtimes.';
 
 export class Workbench {
-  private constructor(private readonly browser: Browser, private readonly page: Page) {}
+  private constructor(private readonly browser: Browser, readonly page: Page) {}
   static async connect(profile: string): Promise<Workbench> {
     const { browser, page } = await connectWorkbench(profile);
     page.setDefaultTimeout(12000);

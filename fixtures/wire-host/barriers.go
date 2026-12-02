@@ -58,6 +58,9 @@ func (b *barriers) command(action, name string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	switch action {
+	case "reads":
+		reads := b.events.reads.Load()
+		b.events.emit(event{Event: "reads", Token: name, Reads: &reads})
 	case "arm":
 		if _, ok := b.held[name]; ok {
 			return fmt.Errorf("barrier %q is already armed", name)

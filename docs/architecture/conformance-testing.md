@@ -1,6 +1,6 @@
 # Editorium conformance testing
 
-The opt-in conformance suite runs seven language cases and one Wire debugger case against the production VS Code and JetBrains integrations. Go owns the fixtures, expected observations, deadlines and assertions. Each case opens a fresh native editor host and workspace.
+The opt-in conformance suite runs language, execution, runtime, and debugger cases against the production VS Code and JetBrains integrations. Go owns the fixtures, expected observations, deadlines and assertions. Each case opens a fresh native editor host and workspace.
 
 The original 44-contract audit covered commit `66f68f1`. Its native test references remain in the inventory below. The debugger and language qualification records identify the builds and hosts used for shared testing.
 
@@ -11,6 +11,8 @@ make test SUITE=conformance CASE=language
 make test vscode SUITE=conformance CASE=language
 make test jetbrains SUITE=conformance CASE=language.diagnostics
 make test SUITE=conformance CASE=debugger
+make test vscode SUITE=conformance CASE=debugger
+make test jetbrains SUITE=conformance CASE=debugger.lazy-pages.wire
 make test SUITE=conformance CASE=execution
 make test vscode SUITE=conformance CASE=execution
 make test jetbrains SUITE=conformance CASE=execution.cancel
@@ -22,7 +24,7 @@ make test SUITE=conformance
 
 The catalog accepts a case ID or complete dot-delimited domain prefix. An unknown suite or empty selection fails. Unscoped commands run each selected case on both editors. A failed case leaves sibling subtests eligible to run. The ordinary test and release commands use their existing native suites.
 
-Every attempt writes `result.json`, editor output, the authenticated bridge trace, and available native logs beneath `.dist/conformance/<editor>-<attempt>/`. The bridge trace omits the authentication token. Debugger attempts also retain Wire events. Results include case and inventory IDs, observed editor build, host OS/architecture, repository revision, daemon pin, elapsed time, failure phase and cleanup. A missing required operation or failed cleanup fails the case. [Catalog](../../tools/editorium/internal/conformance/catalog.go) · [Shared fixtures](../../fixtures/conformance) · [Host selection](../../tools/editorium/conformance_live_test.go)
+Every attempt writes `result.json`, editor output, the authenticated bridge trace, and available native logs beneath `.dist/conformance/<editor>-<attempt>/`. The bridge trace omits the authentication token. Wire-backed attempts also retain fixture events. Results include case and inventory IDs, observed editor build, host OS/architecture, repository revision, daemon pin, elapsed time, failure phase and cleanup. A missing required operation or failed cleanup fails the case. [Catalog](../../tools/editorium/internal/conformance/catalog.go) · [Shared fixtures](../../fixtures/conformance) · [Host selection](../../tools/editorium/conformance_live_test.go)
 
 ## Existing test environments
 
@@ -93,21 +95,21 @@ The IDs below identify the 44 behavioral contracts. Each linked test points to t
 
 | Contract and expected observation | VS Code evidence | JetBrains evidence | Shared testing decision |
 | --- | --- | --- | --- |
-| `debugger.lifecycle` — launch starts an independent adapter and Stop releases it | Editor [registered adapter][v-launch] and [child close][v-survivors] | Editor [native runner and captured process][j-hosted-debug], Component [Stop while suspended][j-stop-debug] | First milestone uses explicit Stop while suspended and a positive process-exit observation. |
-| `debugger.breakpoint` — an editor breakpoint binds and execution stops at the resolved location | Editor [breakpoint, tracked verification and stop][v-f5] | Editor [native breakpoint relocation][j-nav] and [stop reason][j-bp] | Share the verified binding and confirmed stop as distinct facts. Keep gutter icons native. |
-| `debugger.frames` — a stopped frame identifies the correct local source and position | Protocol [stackTrace after F5][v-f5] | Editor [current position and frame][j-hosted-debug], Platform [UTF-16 positions][j-position] | Share frame identity, navigation, and Unicode positions. Require an editor-observed frame. |
-| `debugger.locals` — the selected frame exposes the expected local value | Protocol [explicit scopes and variables][v-f5], Editor [Variables pane][v-page] | Editor [Locals via XValue callbacks][j-hosted-debug] | First milestone reads a scalar from Locals. Preserve supplied display and type where observable. |
-| `debugger.parameters` — parameters are inspectable with their bound values | Protocol [Parameters scope][v-f5] | Component [canonical parameter names][j-parameters] | Add native parameter observations on both editors. Keep displayed names, including any prefix. |
-| `debugger.evaluate` — evaluation uses the selected frame | Protocol [evaluate after F5][v-f5] | Editor [caller and callee evaluation][j-frame-eval] | Share a value that differs between frames. Separate evaluation errors from session loss. |
-| `debugger.watch` — a watch refreshes its value at the next stop | Editor [rendered Watch across step][v-stale] | Editor [evaluator and load-more callback][j-watch], installed run [visible native watch][record] | Share add, observe, step, observe again. An evaluator callback alone covers only part of a persistent watch. |
-| `debugger.control` — stepping reaches the next source position and continuing finishes or reaches a new stop | Editor [workbench Step Over][v-stale], Protocol [next and continue][v-f5] | Editor [step over and resume][j-hosted-debug], Component [step through functions][j-steps] | Share source and fresh stop identity. Keep individual action mappings native. |
-| `debugger.nested` — expanding a value exposes its actual children | Editor [Watch tree expansion][v-page] | Editor [structured value in selected frame][j-frame-eval] | Share a path to a nested leaf, including value and name. |
-| `debugger.collection-kinds` — named and indexed children remain distinguishable | Editor [mixed provider in Variables][v-groups] | Component [mixed, unreadable, and virtual views][j-groups], Platform [independent cursors][j-tree-pages] | Share accessible members and ordering within each view. Retain native grouping tests. |
-| `debugger.lazy-pages` — collapsed values avoid eager child reads and expansion retrieves bounded pages | Editor [first two ranges on both runtimes][v-page] | Editor [two watch pages][j-watch] and [collapsed inline member][j-inline], Component [provider reads][j-reads] | Share page contents and read deltas where instrumented. VS Code's request counts alone do not measure provider reads. |
-| `debugger.unknown-size` — an unknown count allows traversal through the final child | Editor [named continuation with 103 children][v-groups] | Platform [unknown indexed continuation][j-unknown], Component [actual Wire handles][j-groups] | Share traversal with identical shape and size. Preserve unknown versus zero. |
-| `debugger.stale-inspection` — a late page from an earlier stop cannot replace current children | Editor [held replies and rendered 777][v-stale] | Editor [old callback after step][j-watch], Platform [queued response after stop replacement][j-late] | Share final rows and fresh-stop identity. Keep each scheduler race in its native suite. |
-| `debugger.cancel-inspection` — cancellation of outstanding reads leaves a usable current session | Unit [targeted cancel forwarding][v-cancel-page] | Component [held and queued pages cancelled with zero reads][j-cancel-page] | Native cancellation trigger remains to be established. A discarded stale result alone cannot prove cancellation. |
-| `debugger.suspended-host-loss` — losing the application terminates suspended Debug with an error | Editor [passive loss with active siblings][v-loss] | Component [loss while suspended][j-loss] | Share failure without Continue, diagnostic, termination, and fresh launch. Keep transport error mapping native. |
+| `debugger.lifecycle` — launch starts an independent adapter and Stop releases it | Editor [registered adapter][v-launch] and [child close][v-survivors] | Editor [native runner and captured process][j-hosted-debug], Component [Stop while suspended][j-stop-debug] | Shared in `debugger.wire.breakpoint-inspection`, `debugger.wire.completion`, and `debugger.control`. The cases distinguish explicit Stop, normal completion, native session termination, and adapter exit. |
+| `debugger.breakpoint` — an editor breakpoint binds and execution stops at the resolved location | Editor [breakpoint, tracked verification and stop][v-f5] | Editor [native breakpoint relocation][j-nav] and [stop reason][j-bp] | Shared in the original Wire case, `debugger.wire.completion`, and `debugger.control`. The local case relocates a breakpoint from a blank line. |
+| `debugger.frames` — a stopped frame identifies the correct local source and position | Protocol [stackTrace after F5][v-f5] | Editor [current position and frame][j-hosted-debug], Platform [UTF-16 positions][j-position] | Shared in `debugger.frames-and-inspection` for frame order, identity, selection, and navigation. `debugger.control` exercises a same-line UTF-16 position. |
+| `debugger.locals` — the selected frame exposes the expected local value | Protocol [explicit scopes and variables][v-f5], Editor [Variables pane][v-page] | Editor [Locals via XValue callbacks][j-hosted-debug] | The original case reads one numeric local. `debugger.frames-and-inspection` reads typed and shadowed locals from the selected frame. |
+| `debugger.parameters` — parameters are inspectable with their bound values | Protocol [Parameters scope][v-f5] | Component [canonical parameter names][j-parameters] | Shared in `debugger.frames-and-inspection` using the displayed parameter names and launch bindings. |
+| `debugger.evaluate` — evaluation uses the selected frame | Protocol [evaluate after F5][v-f5] | Editor [caller and callee evaluation][j-frame-eval] | Shared in `debugger.frames-and-inspection` with different caller and callee values, an invalid expression, and recovery in the same session. |
+| `debugger.watch` — a watch refreshes its value at the next stop | Editor [rendered Watch across step][v-stale] | Editor [evaluator and load-more callback][j-watch], installed run [visible native watch][record] | Shared case `debugger.watch` exercises native registration, refresh, expansion, and removal. |
+| `debugger.control` — stepping reaches the next source position and continuing finishes or reaches a new stop | Editor [workbench Step Over][v-stale], Protocol [next and continue][v-f5] | Editor [step over and resume][j-hosted-debug], Component [step through functions][j-steps] | Shared in `debugger.control` for all three step actions, Continue to a breakpoint, and Continue to completion. |
+| `debugger.nested` — expanding a value exposes its actual children | Editor [Watch tree expansion][v-page] | Editor [structured value in selected frame][j-frame-eval] | Shared in `debugger.frames-and-inspection` with object members, array indices, empty collections, and a nested leaf. |
+| `debugger.collection-kinds` — named and indexed children remain distinguishable | Editor [mixed provider in Variables][v-groups] | Component [mixed, unreadable, and virtual views][j-groups], Platform [independent cursors][j-tree-pages] | Shared in `debugger.collection-kinds` for named, indexed, mixed, empty, and unreadable views. |
+| `debugger.lazy-pages` — collapsed values avoid eager child reads and expansion retrieves bounded pages | Editor [first two ranges on both runtimes][v-page] | Editor [two watch pages][j-watch] and [collapsed inline member][j-inline], Component [provider reads][j-reads] | `debugger.lazy-pages.wire` compares native page observations with provider reads. `debugger.lazy-pages.local` uses FQL arrays and buffered datasets. |
+| `debugger.unknown-size` — an unknown count allows traversal through the final child | Editor [named continuation with 103 children][v-groups] | Platform [unknown indexed continuation][j-unknown], Component [actual Wire handles][j-groups] | Shared in `debugger.unknown-size` for exact traversal of named and indexed views with 103 children. |
+| `debugger.stale-inspection` — a late page from an earlier stop cannot replace current children | Editor [held replies and rendered 777][v-stale] | Editor [old callback after step][j-watch], Platform [queued response after stop replacement][j-late] | `debugger.stale-inspection` holds a real reply across a replacement stop and observes the current tree after release. |
+| `debugger.cancel-inspection` — cancellation of outstanding reads leaves a usable current session | Unit [targeted cancel forwarding][v-cancel-page] | Component [held and queued pages cancelled with zero reads][j-cancel-page] | Shared qualification remains open. Existing tests cover targeted cancel forwarding, provider interruption, and continued use below the native gesture boundary. |
+| `debugger.suspended-host-loss` — losing the application terminates suspended Debug with an error | Editor [passive loss with active siblings][v-loss] | Component [loss while suspended][j-loss] | Shared in `debugger.suspended-host-loss` for passive failure, OS adapter exit, explicit Reload, a replacement launch, and no replay. |
 
 ### Differences that affect interpretation
 
@@ -139,7 +141,7 @@ The runner and shared scenarios live in `tools/editorium/internal/conformance` i
 
 **Implemented transport.** The native harness connects to an ephemeral Go loopback listener. Its first JSON line authenticates a random per-attempt token and declares the editor/build, protocol version, and supported operations. Only a compatible driver can run the case. Subsequent newline-delimited JSON messages carry a request ID and result or error, or an independent event with a session handle. The token is excluded from the bridge trace.
 
-The debugger operations are `open`, `configure`, `discover`, `select`, `breakpoint`, `launch`, `locals`, `stop`, and `shutdown`. The native debug observations are `stopped`, `terminated`, and `adapterExit`. Positions use the canonical source path and zero-based editor line and column when available. Frame handles belong to a specific stop generation. Drivers read native values and preserve their display text and available type. For the breakpoint case, Go requires a numeric type and parses the display value.
+The original debugger case uses `open`, `configure`, `discover`, `select`, `breakpoint`, `launch`, `locals`, `stop`, and `shutdown`. The native debug observations are `stopped`, `terminated`, and `adapterExit`. Positions use the canonical source path and zero-based editor line and column when available. Frame handles belong to a specific stop generation. Drivers read native values and preserve their display text and available type. For the breakpoint case, Go requires a numeric type and parses the display value.
 
 The runner takes an event cursor before launch and Stop. Each stream retains up to 512 observations for matching, so a notification may precede its action response. Request and event waits have deadlines. A cancelled in-flight request closes the bridge, and each driver tears down its owned session on disconnect. Cleanup has an independent deadline. On Unix the JetBrains attempt supplies a private Gradle daemon registry. The pinned Gradle wrapper writes a daemon PID log there before its single-use daemon detaches. The runner waits for both the wrapper group and the registered group, including workers that outlive the daemon. It records forced cleanup as a failure and checks for surviving groups. On Windows the runner owns a kill-on-close job and keeps it open while descendants finish within the same cleanup deadline, even after the wrapper exits. If owned processes remain at the deadline, it records forced cleanup as a failure, terminates the job, and waits up to five additional seconds to verify termination before closing the handle.
 
@@ -155,7 +157,7 @@ The table describes which layer owns each editor gesture.
 | Events and evidence | Establish an event cursor, await observations after it, cancel a pending operation, and collect logs, relevant native output/model snapshots, and process evidence on failure. |
 | Language | Open and edit native documents, observe language-server state and editor features, and exercise recovery. |
 | Run | Start from a document handle and revision with the runtime, JSON bindings, and working directory. Observe admission, native output, diagnostics, and the terminal outcome using a Run ID. Stop that specific Run. |
-| Later debugger | Navigate/select frames, continue/step, evaluate, add a watch, expand children, request more, abandon a pending inspection. Some editors expose independent named/indexed views or continuation nodes. Capability policy determines the applicable assertions. |
+| Expanded debugger | List and select frames, read native scopes, evaluate in the selected frame, manage watches, expand values, navigate ranges or continuations, step and continue. The stale inspection case can hold and release a reply while the debugger remains responsive. |
 
 **Data.** Identify a saved document by workspace root and relative path segments, with its original URI retained for evidence. Convert editor positions at the boundary to zero-based lines and UTF-16 columns and use end-exclusive ranges. Preserve URI scheme and root identity. Never match by basename, fold case indiscriminately, or normalize runtime-host directory strings using the editor host's path rules. An unavailable location, count, or type stays absent. Keep original diagnostic text, severity, code, range, and document revision when available. Preserve a variable's name, display text, optional type, expandability, and any supplied named/indexed counts. Distinguish a continuation from a child and an unknown count from zero. Use opaque handles for runs, debug sessions, frames, and nodes. Retain raw output with its stream and order, explicit terminal outcome and optional exit code, and distinguish absent content from JSON null. Assertions can parse declared JSON. Drivers never evaluate FQL, invent counts, or manufacture an expected result.
 
@@ -207,6 +209,180 @@ While suspended, the JetBrains driver finds the unique child of its test JVM who
 **Development-host validation, November 30, 2026.** On macOS arm64, one scoped run and two unscoped runs passed per editor using `ferretd 1.0.0-alpha.15`. VS Code 1.95.0 and IntelliJ IDEA IU-262.8665.337 each reported `answer = 41.5` at the return-line breakpoint. Every attempt recorded session termination, exit of the observed adapter, release of both Wire bindings, the fresh query result `73`, and successful cleanup. A temporary Go overlay changed the expected local to `42` for a separate VS Code run. It failed in the Locals phase, preserved the actual value and closed all test-owned resources. The six passing attempts used development hosts. Packaged-editor execution and native Linux/Windows qualification are later milestones.
 
 After the lifecycle fixes, three more unscoped runs passed on macOS arm64, including a fresh run after forced JetBrains cleanup. Both drivers reported `Float` and `41.5` from Locals. A wrong-value VS Code run preserved both in its failure and closed all four resources. A separate JetBrains run held at that breakpoint, suspended its test worker, and interrupted the Go runner. The result recorded the shutdown timeout and forced cleanup. An OS process check confirmed that the wrapper, detached Gradle daemon, worker, both `ferretd` children, and Wire host had all exited. An earlier scoped VS Code attempt exceeded its harness exit deadline after the assertions passed. Its scoped rerun exited cleanly.
+
+## Shared debugger qualification
+
+The original Wire breakpoint and Locals case remains the execution-isolation
+helper. `debugger.wire.completion` adds a separate Continue and relaunch sequence
+with its own process and Wire evidence. Frames, Locals, parameters, evaluation,
+and nested values share one local session. Watch refresh, late inspection, and
+application loss run in isolated attempts. The two paging cases separate
+instrumented Wire reads from local array and dataset behavior. See the
+debugging inventory for the contract mapping.
+
+The [FQL fixtures](../../fixtures/conformance/debugger) include a nested call
+stack, a Unicode stepping program, a changing structured watch, four provider
+collection shapes plus an empty collection, two unknown-size views, a
+million-row provider, local array and dataset pages, and a source that replaces
+the inspected value after a step. Recovery pairs the original
+`breakpoint-inspection.fql` with `recovered.fql`.
+
+| Evidence | Source |
+| --- | --- |
+| Session, frames, and positions | Each editor reports the selected frame and the active document and caret after navigation. The runner checks the source file and line when selecting the caller and returning to the callee. Lines and available columns use zero-based UTF-16 positions. |
+| Values and watches | VS Code reads direct children by their full path in Variables and Watch. Small expansions require a rendered value for every child. For virtualized pages, the driver observes visible children and uses the corresponding workbench DAP response for offscreen values. JetBrains uses XValue callbacks and the session's Watch and Variables trees. |
+| Inspection timing | The driver holds a real Variables reply at stop A. At stop B, Go checks an independently expanded Watch before release. A bounded native tree observer records the Variables parent and its direct children across delivery. The runner checks those observations before issuing another evaluation or expansion. |
+| Wire reads and release | The isolated host supplies counter snapshots and indexed page requests. Go checks the absolute range and read cost of each gesture, continuity between gestures, the counter after the editor releases its binding, and every page in the drained fixture history. |
+| Completion and loss | Go classifies the outcome using the editor's Stop action, the observed shutdown request, diagnostics, target exit status and the specific adapter child's OS exit. Host recovery uses fresh application and debugger identities and a different source to expose replay. |
+
+VS Code 1.95 variable-request tokens are cleared on the workbench's continued
+event. The pinned adapter serializes inspection and step requests, so a step
+queued behind a provider-held inspection does not establish a VS Code cancel.
+JetBrains can invalidate pending inspection when dispatching control, and its
+lower-level real-process test demonstrates cancellation with zero reads and a
+usable session. An equivalent shared native cancellation gesture remains
+unqualified. The stale-reply case gates a completed reply and covers isolation
+after delivery. [VS Code debug session](https://github.com/microsoft/vscode/blob/1.95.0/src/vs/workbench/contrib/debug/browser/debugSession.ts) · [JetBrains cancellation test][j-cancel-page] · [VS Code cancel forwarding][v-cancel-page]
+
+### Development-host validation, December 2, 2026
+
+The complete debugger selection passed all 11 cases in each editor on macOS
+26.7.3 arm64. The final unscoped run passed all 22 attempts with clean
+teardown. The harnesses used VS Code 1.95.0, IntelliJ IDEA Ultimate
+IU-262.8665.337, and the checksum-verified `ferretd` 1.0.0-alpha.15. Editorium
+used Go 1.26.0 and the Wire host used Go 1.26.1. VS Code used Node.js
+26.13.1. The JetBrains worker used Temurin 25.0.4.1. Local loopback sockets
+required running outside the command sandbox. VS Code used the pinned Electron
+binary with `--disable-gpu` through the existing local test executable override.
+The development checkout was based on `0e6daa3`.
+
+| Evidence | Result |
+| --- | --- |
+| Frames, bindings and control | Both editors selected `inner`, its caller `outer`, and the corresponding source locations. Selected-frame inspection distinguished the shadowed values `23` and `12`, bound parameters kept their `@` prefixes, and the runtime displayed null as `None` with value `NONE`. The control case reached column 16 on the line containing an emoji, then stepped into and out of `add`. |
+| Native watch | Both editors retained one watch across stops, rendered `Array(1)` then `Array(2)`, expanded the refreshed members with values `22` and `33`, and removed the watch from the model. |
+| Million-child page | Both Wire providers reported zero reads while collapsed, then 100 reads for each 100-row page at offsets 0 and 100. VS Code directly opened rows 999900–999999 with 100 further reads. JetBrains exposes sequential load-more. Both local array and local dataset cases returned two bounded native pages. |
+| Late reply | Both runs held 100 old rows at generation 1, observed generation 2, released the same DAP sequence, evaluated the current value, and read only `0 = 777` from the current Variables tree. |
+| Host loss | Both reported the lost Wire connection, failed with exit code 1, and independently observed the original adapter exit. A fresh launch on the replacement application reached its breakpoint, read `73`, and completed with exit code 0. Drained host histories matched the expected launches and B’s binding closed once. |
+| Repetitions | Watch refresh, million-child Wire paging, stale-reply isolation, and suspended host loss each passed three consecutive attempts per editor, including the complete domain run. Three further stale-reply attempts per editor recorded the held first child as `0 = Array(1)` and the current first child as `0 = 777`. |
+| Regression suites | Each editor passed both execution cancellation cases, both execution isolation cases, five runtime transitions, and runtime reconnect. The VS Code native suite passed 225 unit tests, the daemon transport smoke, and 49 integration tests. JetBrains passed 248 unit and platform tests and 51 real-process tests. The Windows-only command-line decoding test was skipped on macOS. |
+| Lint and archives | Both linters and package checks passed. The darwin-arm64 VSIX contained one verified daemon and the universal JetBrains ZIP contained six. Archive inspection checked the VS Code production bundle and JetBrains JAR entries for conformance code. Plugin Verifier reported compatibility with all four configured IDE builds. |
+| Negative validation | A Go overlay expected `42` for the real VS Code Locals row `answer`. The native harness reported `41.5` and the case failed with clean teardown. Focused Go tests rejected stale frame and generation identities, wrong or duplicated rows, excessive provider reads, obsolete rows in the current tree, missing releases and adapter exits, and events from another session. |
+| Cancellation gap | Separate Go overlays held the Wire Variables call and invoked native Step Over concurrently. VS Code recorded zero child reads and no interruption before fixture release. The step and fresh inspection completed after release. JetBrains interrupted the held call before fixture release with zero reads, then reached a new stop and evaluated `777` in the same session. The shared case remains open. The native and component regressions remain in place. |
+
+The representative frame, watch, paging, stale-reply and loss attempt
+directories under `.dist/conformance` are `vscode-2917813182`,
+`vscode-2450497744`, `vscode-3727362204`, `vscode-707024953`,
+`vscode-3731637361`, `jetbrains-2353269539`, `jetbrains-3994188196`,
+`jetbrains-2705124100`, `jetbrains-1447110515`, and
+`jetbrains-3043720941`. The deliberate wrong value is in
+`vscode-1899480490`. The cancellation probes are in `vscode-2881386474`
+and `jetbrains-1116142378`. Command output, overlay inputs, and the archive
+hashes are in `.dist/debugger-validation`.
+
+```sh
+export GOTOOLCHAIN=go1.26.0+auto
+make test SUITE=conformance CASE=debugger
+go -C tools/editorium test -count=1 ./...
+go -C tools/editorium test -race -count=1 ./internal/conformance -run '^TestDebugger'
+go -C tools/editorium vet ./...
+go -C fixtures/wire-host test ./...
+for editor in vscode jetbrains; do
+  make test "$editor" SUITE=conformance CASE=debugger
+  for repeat in 2 3; do
+    for case_id in debugger.watch debugger.lazy-pages.wire debugger.stale-inspection debugger.suspended-host-loss; do
+      make test "$editor" SUITE=conformance CASE="$case_id"
+    done
+  done
+  for case_id in execution.cancel execution.isolation runtime.config-change runtime.reconnect; do
+    make test "$editor" SUITE=conformance CASE="$case_id"
+  done
+  for repeat in 1 2 3; do
+    make test "$editor" SUITE=conformance CASE=debugger.stale-inspection
+  done
+done
+make test vscode SUITE=conformance CASE=debugger.frames-and-inspection
+GOFLAGS="-overlay=$PWD/.dist/debugger-validation/wrong-inspection-overlay.json" make test vscode SUITE=conformance CASE=debugger.wire.completion
+GOFLAGS="-overlay=$PWD/.dist/debugger-validation/cancel-probe-overlay.json" make test vscode SUITE=conformance CASE=debugger.stale-inspection
+GOFLAGS="-overlay=$PWD/.dist/debugger-validation/jetbrains-cancel-probe-overlay.json" make test jetbrains SUITE=conformance CASE=debugger.stale-inspection
+make test vscode
+FERRET_TEST_PASSIVE_HOST_LOSS=1 make test jetbrains
+make lint vscode
+make lint jetbrains
+make package vscode TARGET=darwin-arm64
+make package-check vscode TARGET=darwin-arm64
+make package jetbrains
+make package-check jetbrains
+python3 .dist/debugger-validation/inspect-packages.py
+git diff --check
+```
+
+Shared debugger qualification on Linux, Windows, and installed editor profiles
+remains open. The earlier installed-editor inspections retain their historical
+scope and artifact identities.
+
+### Review follow-up, December 2, 2026
+
+On the same macOS arm64 host, the stricter checks passed all 22 debugger
+attempts. Both editors selected the caller and callee in the source editor and
+distinguished the two Watch leaves, `rows[0].value = 22` and
+`rows[1].value = 33`. A Go overlay changed the second expectation to `22`.
+VS Code reported the full path and the rendered value `33`, failed the case,
+and closed every resource in its cleanup report.
+
+Both editors traversed all 103 children in each unknown-size view. Each
+selected view had an absent count and delivered at least two pages containing
+values. The million-row Wire fixture recorded zero collapsed reads, 100 reads
+per requested page, and final totals of 200 on JetBrains and 300 on VS Code
+after native Stop and binding release. VS Code's third page began at 999900.
+The drained host histories contained only the requested pages.
+
+With the old 100-row Variables reply still held, both editors showed
+`0 = 777` in the new stop's Watch. On release, VS Code finished painting
+children of the old `Rows` parent before the Variables pane switched to
+`Array(1)`. Every sampled child under the replacement parent was `0 = 777`.
+JetBrains had already expanded the replacement in Variables before delivery
+and retained it afterward. The runner also rejects a temporary overwrite or
+append under the replacement parent and a return to the old parent.
+
+Explicit Stop produced target status 130 on JetBrains. VS Code supplied a
+native shutdown request without a target status. In both cases the observed
+adapter exited cleanly with status 0. Passive host loss produced a Wire
+diagnostic, target status 1 and adapter status 1 in both editors. Both
+replacement sessions completed with target and adapter status 0.
+
+The complete run is in `.dist/debugger-validation/fix-all-debugger.log`.
+Representative stale-reply traces are in `vscode-2101920687` and
+`jetbrains-1580228610` under `.dist/conformance`. The deliberate Watch
+failure is in `vscode-918599424`.
+
+Watch, Wire paging, stale delivery and suspended host loss each passed three
+times per editor with clean teardown. The VS Code suite passed 226 unit tests,
+the daemon transport smoke, and 49 integration tests. The JetBrains suite
+passed 248 unit and platform tests and 51 real-process tests. The VS Code
+drive-letter test and JetBrains Windows command-line test were skipped on
+macOS. Both linters passed, including Plugin Verifier on four IDE builds.
+The Go tooling suite, focused debugger race tests and vet passed. Package
+checks verified the darwin-arm64 VSIX and the universal JetBrains ZIP.
+Archive inspection found one and six daemon payloads respectively and no
+conformance code in the VS Code production bundle or the packaged JARs. Native
+Windows navigation and shared outstanding-inspection cancellation remain open.
+
+The follow-up used the same toolchains and test executable override as the
+earlier run. The focused repetitions and negative run used these commands.
+
+```sh
+make test SUITE=conformance CASE=debugger
+for editor in vscode jetbrains; do
+  for repeat in 1 2; do
+    for case_id in debugger.watch debugger.lazy-pages.wire debugger.stale-inspection debugger.suspended-host-loss; do
+      make test "$editor" SUITE=conformance CASE="$case_id"
+    done
+  done
+done
+GOFLAGS="-overlay=$PWD/.dist/debugger-validation/fix-watch-negative-overlay.json" make test vscode SUITE=conformance CASE=debugger.watch
+make test vscode SUITE=conformance CASE=debugger
+make test SUITE=conformance CASE=debugger.suspended-host-loss
+```
 
 ## Language milestone
 

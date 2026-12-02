@@ -1,0 +1,9 @@
+FUNC add(value) {
+  LET next = value + 1
+  RETURN next
+}
+
+LET text = "😀" LET first = 2
+LET second = add(first)
+LET third = second + 10
+RETURN [text, third]

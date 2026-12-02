@@ -9,6 +9,8 @@ export class HeldVariableReply {
   private match?: (sequence: number) => boolean;
   private timer?: NodeJS.Timeout;
   private notify?: (sequence: number) => void;
+  public heldRows = 0;
+  public firstRow?: { name: string; value: string };
 
   public intercept(stdout: Readable): void {
     // spawn precedes stdout data. Start at a frame boundary and keep the original receiver.
@@ -18,7 +20,8 @@ export class HeldVariableReply {
     stdout.removeListener('data', receive);
     const reader = new DapFrameReader();
     stdout.on('data', (chunk: Buffer) => reader.push(chunk, message => {
-      const reply = message as { command?: string; type?: string; request_seq?: number; success?: boolean };
+      const reply = message as { command?: string; type?: string; request_seq?: number; success?: boolean;
+        body?: { variables?: Array<{ name: string; value: string }> } };
       const body = Buffer.from(JSON.stringify(message));
       const framed = Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]);
       const forward = () => receive.call(stdout, framed);
@@ -26,15 +29,18 @@ export class HeldVariableReply {
           reply.request_seq !== undefined && this.match?.(reply.request_seq)) {
         this.match = undefined;
         this.pending = forward;
+        this.heldRows = reply.body?.variables?.length ?? 0;
+        this.firstRow = reply.body?.variables?.[0];
         clearTimeout(this.timer);
         this.notify!(reply.request_seq);
       } else forward();
     }));
   }
 
-  public holdFirstIndexedPage(observer: DebugObserver): Promise<number> {
+  public holdFirstIndexedPage(observer: DebugObserver, reference?: number): Promise<number> {
     this.match = seq => observer.requests.some(m => m.seq === seq && m.command === 'variables' &&
-      m.arguments?.filter === 'indexed' && m.arguments.start === 0 && m.arguments.count === 100);
+      (reference === undefined || m.arguments?.variablesReference === reference) &&
+      m.arguments?.filter === 'indexed' && (m.arguments.start ?? 0) === 0 && m.arguments.count === 100);
     return new Promise((resolve, reject) => {
       this.notify = resolve;
       this.timer = setTimeout(() => {

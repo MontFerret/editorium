@@ -9,6 +9,7 @@ type Case struct {
 	language                     func(*languageSession) error
 	execution                    func(*executionSession) error
 	runtime                      func(*runtimeSession) error
+	debugger                     func(*debugSession) error
 	wire                         bool
 }
 
@@ -28,6 +29,7 @@ func Select(filter string) []Case {
 		language("language.highlighting", nil, []string{"language/highlighting.fql"}, []string{"highlighting", "diagnostics"}, highlighting),
 		language("language.lifecycle", nil, []string{query}, []string{"document.edit", "diagnostics", "server.status", "server.restart", "server.disrupt", "hover"}, lifecycle),
 	}
+	cases = append(cases, debuggerCases()...)
 	cases = append(cases, executionCases()...)
 	cases = append(cases, runtimeCases()...)
 	var selected []Case

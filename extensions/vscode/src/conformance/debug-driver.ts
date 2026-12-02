@@ -5,6 +5,7 @@ import { FerretdProcesses } from '../integration/ferretd-processes';
 import { observeDebugStart, requireDebugDiagnostic } from './debug-probe';
 import type { RuntimeDiagnostics } from './runtime-diagnostics';
 import { Workbench } from './workbench';
+import { NativeDebugSession } from './native-debug-session';
 
 export class DebugDriver {
   private document?: vscode.TextDocument;
@@ -12,13 +13,17 @@ export class DebugDriver {
   private observer?: DebugObserver;
   private active?: { session: string; frame: string; generation: number; stop: DebugMessage };
   private probeSequence = 0;
+  private readonly native: NativeDebugSession;
 
   private subscriptions: vscode.Disposable[] = [];
   constructor(private readonly view: Workbench, private readonly processes: FerretdProcesses,
     private readonly emit: (event: string, session: string, data?: unknown) => void,
-    private readonly diagnostics?: RuntimeDiagnostics) {}
+    private readonly diagnostics?: RuntimeDiagnostics) {
+    this.native = new NativeDebugSession(view, processes, emit);
+  }
 
   async dispatch(method: string, params: Record<string, unknown>): Promise<unknown> {
+    if (method.startsWith('debug.')) return this.native.dispatch(method, params, this.document);
     switch (method) {
       case 'open': {
         this.document = await vscode.workspace.openTextDocument(vscode.Uri.file(String(params.path)));
@@ -181,6 +186,7 @@ export class DebugDriver {
 
   async close() {
     try {
+      await this.native.close();
       await this.observer?.stopIfActive();
       await this.processes.closed(this.processes.starts('dap'));
     } finally {
