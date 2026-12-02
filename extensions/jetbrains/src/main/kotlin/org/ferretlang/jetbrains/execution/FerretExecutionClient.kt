@@ -58,7 +58,7 @@ internal class FerretExecutionClient(
                 if (handle.isCancellationRequested()) {
                     handle.commit(FerretExecutionHandle.CANCELLED_EXIT_CODE)
                 } else {
-                    run(request, handle, sink, generation, selector = launch.runtimeName, expectedRuntime = runtime.name)
+                    run(request, handle, sink, generation, launch, expectedRuntime = runtime.name)
                 }
             } catch (error: Throwable) {
                 if (error is CancellationException || !connection.isProjectActive) handle.cancel()
@@ -86,7 +86,7 @@ internal class FerretExecutionClient(
         handle: FerretExecutionHandle,
         sink: FerretExecutionSink,
         generation: FerretdDaemonConnection.Generation,
-        selector: String,
+        launch: FerretdDaemonConnection.Launch,
         expectedRuntime: String,
     ): Int {
         var sessionId: String? = null
@@ -95,13 +95,14 @@ internal class FerretExecutionClient(
         var cancellationJob: Job? = null
         return try {
             val workspaceId = untilCancelled(handle) { connection.workspace(generation, request.workspaceRoot) }
+            untilCancelled(handle) { launch.verifyConfiguration() }
             if (handle.isCancellationRequested()) {
                 return handle.commit(FerretExecutionHandle.CANCELLED_EXIT_CODE)
             }
             // The daemon can publish before gRPC delivers its reply. Drain the bounded call and
             // capture the ID inside the protected context so Stop cannot discard a late session.
             val session = withContext(NonCancellable) {
-                generation.rpc.createSession(workspaceId, request.relativeSourcePath, selector).also { sessionId = it.id }
+                generation.rpc.createSession(workspaceId, request.relativeSourcePath, launch.runtimeName).also { sessionId = it.id }
             }
             if (handle.isCancellationRequested() || !connection.isProjectActive) {
                 handle.cancel()

@@ -11,6 +11,7 @@ import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.execution.ui.RunContentManager
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
+import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.testFramework.PlatformTestUtil
 import org.ferretlang.jetbrains.run.FerretRunConfiguration
 import org.ferretlang.jetbrains.run.FerretRunConfigurationType
@@ -20,6 +21,7 @@ internal class NativeExecutionDriver(
     private val project: Project,
     private val documents: NativeLanguageDriver,
     private val emit: (String, String, Any) -> Unit,
+    private val selectedRuntime: () -> String = { "" },
 ) {
     private val executor = DefaultRunExecutor.getRunExecutorInstance()
     private val launches = mutableMapOf<String, RunContentDescriptor?>()
@@ -37,7 +39,7 @@ internal class NativeExecutionDriver(
                     val configuration = FerretRunConfigurationType.getInstance().configurationFactories.single()
                         .createTemplateConfiguration(project) as FerretRunConfiguration
                     configuration.sourcePath = source.getValue("path").toString()
-                    configuration.runtimeName = params["runtime"].asString
+                    configuration.runtimeName = params["runtime"]?.asString ?: selectedRuntime()
                     configuration.workingDirectory = params["workingDirectory"].asString
                     configuration.parametersJson = params["bindings"].asJsonObject.toString()
                     configuration.setGeneratedName()
@@ -47,13 +49,15 @@ internal class NativeExecutionDriver(
                         }
 
                         override fun processNotStarted(error: Throwable?) {
-                            launches.remove(id)
-                            emit("execution.terminal", id, mapOf("outcome" to "incomplete", "raw" to
-                                (error?.stackTraceToString() ?: "Native Run was not admitted")))
+                            reject(id, error)
                         }
                     })
                     try {
-                        environment.runner.execute(environment)
+                        val rejection = NativeLaunchRejection()
+                        LoggedErrorProcessor.executeWith<RuntimeException>(rejection) { environment.runner.execute(environment) }
+                        rejection.cause?.let { reject(id, it) }
+                    } catch (error: com.intellij.execution.ExecutionException) {
+                        reject(id, error)
                     } catch (error: Throwable) {
                         if (launches[id] == null) launches.remove(id)
                         throw error
@@ -72,6 +76,13 @@ internal class NativeExecutionDriver(
             }
             else -> error("Unknown Run operation: $method")
         }
+    }
+
+    private fun reject(id: String, error: Throwable?) {
+        if (!launches.containsKey(id)) return
+        launches.remove(id)
+        emit("execution.terminal", id, mapOf("outcome" to "rejected", "raw" to
+            (error?.stackTraceToString() ?: "Native Run was not admitted")))
     }
 
     private fun observe(id: String, descriptor: RunContentDescriptor, admission: Map<String, Any>) {

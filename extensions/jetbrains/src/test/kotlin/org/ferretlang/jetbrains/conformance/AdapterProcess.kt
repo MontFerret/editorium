@@ -7,6 +7,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 internal fun observeAdapterProcess(executable: Path, config: Path): ProcessHandle {
+    val children = observeDaemonChildren(executable)
+    val pid = adapterPid(children.mapKeys { it.key.pid() }, config)
+    return children.keys.single { it.pid() == pid }.also { check(it.isAlive) { "Adapter $pid already exited" } }
+}
+
+internal fun observeDaemonChildren(executable: Path): Map<ProcessHandle, List<String>?> {
     val children = ProcessHandle.current().children().use { stream ->
         stream.filter { child ->
             child.info().command().filter { Files.isSameFile(Path.of(it), executable) }.isPresent
@@ -14,14 +20,12 @@ internal fun observeAdapterProcess(executable: Path, config: Path): ProcessHandl
     }
     // The Windows JDK exposes the executable but omits argv. Read the OS
     // command line for these same direct children, off the IDE event thread.
-    val arguments = if (SystemInfoRt.isWindows) {
+    return if (SystemInfoRt.isWindows) {
         val processes = OSProcessUtil.getProcessList().associateBy { it.pid.toLong() }
-        children.associate { it.pid() to windowsProcessArguments(processes[it.pid()]?.commandLine) }
+        children.associateWith { windowsProcessArguments(processes[it.pid()]?.commandLine) }
     } else {
-        children.associate { it.pid() to it.info().arguments().orElse(null)?.toList() }
+        children.associateWith { it.info().arguments().orElse(null)?.toList() }
     }
-    val pid = adapterPid(arguments, config)
-    return children.single { it.pid() == pid }.also { check(it.isAlive) { "Adapter $pid already exited" } }
 }
 
 internal fun windowsProcessArguments(commandLine: String?): List<String>? =

@@ -12,6 +12,7 @@ export interface ObservedRun {
 
 export class ExecutionOutputObserver implements vscode.Disposable {
   private readonly runs = new Map<string, ObservedRun>();
+  private readonly cleanupOwners = new Map<string, string>();
   private readonly subscriptions: vscode.Disposable[];
   private output?: vscode.TextDocument;
   private consumed = 0;
@@ -20,7 +21,8 @@ export class ExecutionOutputObserver implements vscode.Disposable {
   private details?: { run: ObservedRun; outcome: string; lines: string[]; resultText?: string };
   private failure?: string;
 
-  constructor(private readonly emit: (event: string, id: string, data: unknown) => void) {
+  constructor(private readonly emit: (event: string, id: string, data: unknown) => void,
+    private readonly observeCleanup = false) {
     this.subscriptions = [
       vscode.workspace.onDidOpenTextDocument(document => this.observe(document)),
       vscode.workspace.onDidChangeTextDocument(event => this.observe(event.document)),
@@ -37,6 +39,7 @@ export class ExecutionOutputObserver implements vscode.Disposable {
     if (this.failure) throw new Error(this.failure);
     if (this.runs.has(label)) throw new Error('Run already tracked for ' + label);
     this.runs.set(label, run);
+    if (this.observeCleanup) this.cleanupOwners.set(label, run.id);
   }
 
   active(id: string): ObservedRun {
@@ -76,6 +79,12 @@ export class ExecutionOutputObserver implements vscode.Disposable {
 
   private line(line: string): void {
     if (line.startsWith('Cleanup failed for ')) {
+      for (const [label, id] of this.cleanupOwners) {
+        if (line.startsWith(`Cleanup failed for ${label}: `)) {
+          this.emit('execution.cleanup', id, { raw: line });
+          return;
+        }
+      }
       this.failure ??= line;
       return;
     }

@@ -2,6 +2,7 @@ package org.ferretlang.jetbrains.daemon
 
 import com.intellij.execution.ExecutionException
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import org.ferretlang.jetbrains.execution.FakeFerretdRpc
 import org.ferretlang.jetbrains.runtime.CatalogStatus
 import org.ferretlang.jetbrains.runtime.FerretRuntimeCatalog
@@ -373,6 +374,54 @@ class FerretdRuntimeDiscoveryTest {
         }
         assertThrows(ExecutionException::class.java) { connection.admitRun("local") }
         connection.reloadRuntimes().join()
+        assertEquals(CatalogStatus.READY, state.status)
+    }
+
+    @Test
+    fun reservedRunAndDebugRejectAnUnreadableAdoptedFile() = runBlocking {
+        val file = folder.newFile().toPath()
+        configure = { it.serverInfo = it.serverInfo.copy(apiMinor = 3) }
+        connection.applyConfigPath(file.toString())
+        connection.ensureCatalog()!!.join()
+        val generation = connection.generation()
+        connection.admitRun("").use { run ->
+            connection.admitDebug("").use { debug ->
+                Files.delete(file)
+                val failures = listOf(
+                    async { runCatching { run.resolveRuntime(run.generation()) }.exceptionOrNull() },
+                    async { runCatching { debug.prepareDebugRuntime() }.exceptionOrNull() },
+                ).awaitAll()
+                assertTrue(failures.all { it is ExecutionException && it.message.orEmpty().contains("Reload runtimes") })
+                assertTrue(state.busy)
+                assertThrows(ExecutionException::class.java) { connection.reloadRuntimes() }
+            }
+        }
+        assertFalse(state.busy)
+        assertTrue(generation.process.isAlive)
+        Files.createFile(file)
+        assertThrows(ExecutionException::class.java) { connection.admitRun("") }
+        connection.reloadRuntimes().join()
+        assertEquals(CatalogStatus.READY, state.status)
+        assertFalse(generation.process.isAlive)
+    }
+
+    @Test
+    fun changedBytesCannotBeAdoptedAfterDaemonLoss() = runBlocking {
+        val file = folder.newFile().toPath()
+        connection.applyConfigPath(file.toString())
+        connection.ensureCatalog()!!.join()
+        rpc.shutdown()
+        withTimeout(5000) { connection.catalogState.first { it.status == CatalogStatus.UNLOADED } }
+        Files.writeString(file, "edited while the adopted daemon was absent")
+        connection.admitRun("").use { run ->
+            val failure = runCatching { run.generation() }.exceptionOrNull()
+            assertTrue(failure is ExecutionException && failure.message.orEmpty().contains("Reload runtimes"))
+        }
+        assertEquals(listOf(file), paths)
+        assertEquals(CatalogStatus.RELOAD_REQUIRED, state.status)
+        assertFalse(state.busy)
+        connection.reloadRuntimes().join()
+        assertEquals(listOf(file, file), paths)
         assertEquals(CatalogStatus.READY, state.status)
     }
 

@@ -9,12 +9,14 @@ import { LanguageServerObserver } from './language-server-observer';
 import { DebugDriver } from './debug-driver';
 import { ExecutionDriver } from './execution-driver';
 import { Workbench } from './workbench';
+import { RuntimeDiagnostics } from './runtime-diagnostics';
 
 suite('Shared conformance bridge', () => {
   test('serves native editor operations', async () => {
     const executable = process.env.FERRETD_TEST_PATH!;
     const language = process.env.EDITORIUM_CASE?.startsWith('language.');
     const execution = process.env.EDITORIUM_CASE?.startsWith('execution.');
+    const runtime = process.env.EDITORIUM_CASE?.startsWith('runtime.');
     const [host, port] = process.env.EDITORIUM_BRIDGE!.split(':');
     const socket = connect(Number(port), host);
     await once(socket, 'connect');
@@ -23,7 +25,7 @@ suite('Shared conformance bridge', () => {
     let documents: LanguageDriver | undefined;
     let debug: DebugDriver | undefined;
     let run: ExecutionDriver | undefined;
-    const observer = language || execution
+    const observer = language || execution || runtime
       ? new LanguageServerObserver(executable)
       : undefined;
     const emit = (event: string, session: string, data?: unknown) => {
@@ -43,7 +45,10 @@ suite('Shared conformance bridge', () => {
         }
       }
     };
+    const processes = language ? undefined : new FerretdProcesses(executable);
+    let diagnostics: RuntimeDiagnostics | undefined;
     try {
+      if (runtime) diagnostics = new RuntimeDiagnostics();
       if (!language)
         await vscode.workspace
           .getConfiguration('debug')
@@ -59,15 +64,18 @@ suite('Shared conformance bridge', () => {
           executable,
           vscode.ConfigurationTarget.Workspace,
         );
-      if (!language)
-        await vscode.extensions.getExtension(extensionId)!.activate();
+      if (!language) {
+        const extension = vscode.extensions.getExtension(extensionId)!;
+        if (diagnostics) await diagnostics.activate(() => extension.activate());
+        else await extension.activate();
+      }
       const workbench = await Workbench.connect(
         process.env.FERRET_TEST_USER_DATA!,
       );
       if (observer) documents = new LanguageDriver(observer, workbench);
-      if (!language) debug = new DebugDriver(workbench, new FerretdProcesses(executable), emit);
-      if (execution) {
-        run = new ExecutionDriver(documents!, workbench, emit);
+      if (processes) debug = new DebugDriver(workbench, processes, emit, diagnostics);
+      if (execution || runtime) {
+        run = new ExecutionDriver(documents!, workbench, emit, runtime);
         await run.initialize();
       }
       write({
@@ -87,7 +95,8 @@ suite('Shared conformance bridge', () => {
               'locals',
               'stop',
               'shutdown',
-              ...(execution ? [...LanguageDriver.operations.filter(op => op.startsWith('document.')), ...ExecutionDriver.operations] : []),
+              ...(execution || runtime ? [...LanguageDriver.operations.filter(op => op.startsWith('document.')), ...ExecutionDriver.operations] : []),
+              ...(runtime ? ['runtime.reload', 'runtime.processes'] : []),
             ],
       });
       for await (const line of input) {
@@ -115,7 +124,7 @@ suite('Shared conformance bridge', () => {
     } finally {
       input.close();
       socket.end();
-      try { await close(); } finally { observer?.dispose(); }
+      try { await close(); } finally { observer?.dispose(); processes?.dispose(); diagnostics?.dispose(); }
     }
   });
 });

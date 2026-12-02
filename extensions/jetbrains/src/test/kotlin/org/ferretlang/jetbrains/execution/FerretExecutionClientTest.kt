@@ -164,6 +164,62 @@ class FerretExecutionClientTest {
     }
 
     @Test
+    fun samePathEditDuringWorkspacePreparationPreventsSessionAcquisition(): Unit = runBlocking {
+        val fixture = fixture()
+        val workspace = CompletableDeferred<Unit>()
+        fixture.rpc.workspaceGate = workspace
+        try {
+            fixture.configureWire()
+            fixture.connection.ensureCatalog()!!.join()
+            val generation = fixture.connection.generation()
+            val run = fixture.execute()
+            fixture.rpc.workspaceEntered.awaitResult()
+            Files.writeString(Path.of(fixture.connection.configPath), "edited")
+            workspace.complete(Unit)
+
+            assertEquals(1, run.exit.awaitResult())
+            assertTrue(run.stderr.joinToString(), run.stderr.any { it.contains("Reload runtimes") })
+            assertTrue(fixture.rpc.requestedRuntimeNames.isEmpty())
+            assertEquals(CatalogStatus.RELOAD_REQUIRED, fixture.connection.catalogState.value.status)
+            assertFalse(fixture.connection.catalogState.value.busy)
+            assertTrue(generation.process.isAlive)
+            assertThrows(ExecutionException::class.java) { fixture.execute("next.fql") }
+        } finally {
+            workspace.complete(Unit)
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun stopBeforeAcquisitionReleasesOnlyTheCancelledRun() = runBlocking {
+        val fixture = fixture()
+        val workspace = CompletableDeferred<Unit>()
+        fixture.rpc.workspaceGate = workspace
+        try {
+            fixture.configureWire()
+            fixture.connection.ensureCatalog()!!.join()
+            val run = fixture.execute()
+            fixture.rpc.workspaceEntered.awaitResult()
+            Files.writeString(Path.of(fixture.connection.configPath), "edited")
+            run.handle.cancel()
+            assertEquals(130, run.exit.awaitResult())
+            assertEquals(CatalogStatus.READY, fixture.connection.catalogState.value.status)
+            assertFalse(fixture.connection.catalogState.value.busy)
+
+            workspace.complete(Unit)
+            val next = fixture.execute("next.fql")
+            assertEquals(1, next.exit.awaitResult())
+            assertTrue(next.stderr.joinToString(), next.stderr.any { it.contains("Reload runtimes") })
+            assertTrue(fixture.rpc.requestedRuntimeNames.isEmpty())
+            assertEquals(CatalogStatus.RELOAD_REQUIRED, fixture.connection.catalogState.value.status)
+            assertFalse(fixture.connection.catalogState.value.busy)
+        } finally {
+            workspace.complete(Unit)
+            fixture.close()
+        }
+    }
+
+    @Test
     fun ordersRpcCallsRegistersWatchEagerlyAndRendersTerminalJson() = runBlocking {
         val fixture = fixture(FakeFerretdRpc.Outcome.COMPLETED)
         try {

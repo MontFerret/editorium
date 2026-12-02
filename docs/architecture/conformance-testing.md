@@ -14,6 +14,9 @@ make test SUITE=conformance CASE=debugger
 make test SUITE=conformance CASE=execution
 make test vscode SUITE=conformance CASE=execution
 make test jetbrains SUITE=conformance CASE=execution.cancel
+make test SUITE=conformance CASE=runtime
+make test vscode SUITE=conformance CASE=runtime
+make test jetbrains SUITE=conformance CASE=runtime
 make test SUITE=conformance
 ```
 
@@ -76,15 +79,15 @@ The IDs below identify the 44 behavioral contracts. Each linked test points to t
 
 | Contract and expected observation | VS Code evidence | JetBrains evidence | Shared testing decision |
 | --- | --- | --- | --- |
-| `runtime.configure` — applying a configuration makes it available to the next eligible discovery or launch | Editor [setting and Reload in suite setup][v-wire] | Platform [Apply and reset][j-settings], Component [first use][j-first-use] | Share setting application. Native suites own persistence scope and controls. |
-| `runtime.discover` — the editor shows the configured name, provider, and default | Unit [picker entries][v-picker], Editor [ordinal picker actions][v-f5] | Platform [live picker model with fake discovery][j-picker], Component [offline catalog][j-offline] | First milestone. Observe the named entry in a real catalog and distinguish it from an unresolved saved selection. |
-| `runtime.select-default` — default follows the configured runtime, including Wire | Editor [F5 and empty override][v-f5] | Editor [default hosted Debug][j-hosted-debug] and [Run][j-hosted-run] | Share through both launch modes. |
-| `runtime.select-named` — an exact selector chooses that runtime under a different default | Editor [picked local and explicit overrides][v-f5] | Editor [explicit App with local default][j-hosted-run] | Share exact identity and a provider-specific outcome. |
-| `runtime.config-change` — a saved change preserves admitted work and requires Reload for new work | Editor [file transitions during suspension][v-config-change] | Editor [suspended session with service-level Apply][j-apply], Component [fingerprint during startup][j-fingerprint] | Share visible stale state and survival. Keep fingerprint race injection native. |
-| `runtime.reload` — an explicit reload adopts the replacement once active work releases ownership | Editor [Reload around overlapping launches][v-survivors] | Platform [disabled Reload while busy][j-settings], Component [reread after Reload][j-offline] | Share using a changed runtime and evidence of the newly adopted configuration. |
-| `runtime.retry` — discovery can retry on the live replacement generation | Unit [retry preserves live daemon][v-retry] | Component with fakes [retry on same daemon][j-retry] | Share only when a discovery fault can be injected without substituting the discovery operation. |
-| `runtime.unavailable` — an offline runtime can be listed and explicitly selecting it fails without a local result | Component [offline default for Run and Debug][v-offline] | Component [offline selection and explicit local][j-offline-run] | Supplement with a real catalog and native launch error. Listing alone says nothing about reachability. |
-| `runtime.reconnect` — a lost application fails its work and an explicit launch reaches a replacement | Editor [loss, Reload, new Run and Debug][v-loss] | Component [replacement and no replay][j-reconnect] | Share failure, deliberate recovery, and absence of replay on the replacement. |
+| `runtime.configure` — applying a configuration makes it available to the next eligible discovery or launch | Editor [setting and Reload in suite setup][v-wire] | Platform [Apply and reset][j-settings], Component [first use][j-first-use] | Shared `runtime.configure` covers first use and pending path changes. Native suites own persistence scope and settings controls. |
+| `runtime.discover` — the editor shows the configured name, provider, and default | Unit [picker entries][v-picker], Editor [ordinal picker actions][v-f5] | Platform [live picker model with fake discovery][j-picker], Component [offline catalog][j-offline] | Shared `runtime.discover` opens the native picker, verifies the real catalog, and distinguishes an unresolved saved selection. |
+| `runtime.select-default` — default follows the configured runtime, including Wire | Editor [F5 and empty override][v-f5] | Editor [default hosted Debug][j-hosted-debug] and [Run][j-hosted-run] | Shared `runtime.select-default` covers local and Wire defaults through Run and Debug. |
+| `runtime.select-named` — an exact selector chooses that runtime under a different default | Editor [picked local and explicit overrides][v-f5] | Editor [explicit App with local default][j-hosted-run] | Shared `runtime.select-named` selects two prefix-sharing Wire entries and explicitly selects local with a Wire default. |
+| `runtime.config-change` — a saved change preserves admitted work and requires Reload for new work | Editor [file transitions during suspension][v-config-change] | Editor [suspended session with service-level Apply][j-apply], Component [fingerprint during startup][j-fingerprint] | Shared path and contents cases cover a held Run and suspended Debug. Run-first and Debug-first cases independently detect same-path edits with active work and with an idle daemon. |
+| `runtime.reload` — an explicit reload adopts the replacement once active work releases ownership | Editor [Reload around overlapping launches][v-survivors] | Platform [disabled Reload while busy][j-settings], Component [reread after Reload][j-offline] | Active shared transitions exercise busy Reload. Every shared transition exercises generation retirement and observes execution on the replacement application. Shared `runtime.reload` covers malformed replacement startup and explicit repair. |
+| `runtime.retry` — discovery can retry on the live replacement generation | Unit [retry preserves live daemon][v-retry] | Component with fakes [retry on same daemon][j-retry] | Shared qualification gap. The pinned live daemon serves an in-memory startup catalog. A shared case needs a deterministic recoverable fault after daemon startup and before successful catalog discovery. |
+| `runtime.unavailable` — an offline runtime can be listed and explicitly selecting it fails without a local result | Component [offline default for Run and Debug][v-offline] | Component [offline selection and explicit local][j-offline-run] | Shared `runtime.unavailable` covers catalog visibility, explicit and default offline selection in Run and Debug, resource release, and recovery with an available selection. |
+| `runtime.reconnect` — a lost application fails its work and an explicit launch reaches a replacement | Editor [loss, Reload, new Run and Debug][v-loss] | Component [replacement and no replay][j-reconnect] | Shared `runtime.reconnect` covers abrupt application loss during Run, deliberate recovery, and replay detection. |
 
 ### Debugging and inspection
 
@@ -296,6 +299,180 @@ make package-check jetbrains
 ```
 
 The development run retained command logs in `.dist/execution-validation` and per-attempt evidence in `.dist/conformance`.
+
+## Shared runtime management scenarios
+
+The Go registry runs twelve runtime cases for eight contracts. VS Code uses its workspace setting, Quick Pick, and registered commands. JetBrains uses the production settings form, the runtime picker in the native Run configuration, and its registered runners. The runner uses picker evidence for the selection and correlates Run output or suspended Debug Locals with the workspace marker or the intended application's marker and Wire connection. [Shared runtime cases](../../tools/editorium/internal/conformance/runtime_scenarios.go) · [Runtime query fixtures](../../fixtures/conformance/runtime)
+
+The active transition cases keep a Run held at an application barrier and Debug suspended while changing the path or the bytes. `runtime.config-change.contents` detects the edit through Debug first. `runtime.config-change.contents.run-first` tries Run first. The two `runtime.config-change.contents.idle` cases test the same orders after the original execution has finished. Each contents case tries its designated launch before inspecting discovery state. JetBrains Run verifies the adopted fingerprint during preparation and again before session acquisition. The adopted fingerprint survives daemon loss. Same-path staleness requires explicit Reload, and operations already bound to the original generation finish on that generation.
+
+VS Code reports busy Reload through a command notification. Its test host records native error and warning calls within the Reload command and within the Debug configuration callbacks for each named probe. The calls still reach the editor, and messages from other actions cannot satisfy a probe. A Debug probe can also use its DAP response or the recognized startup dialog error returned by that launch. The path transition checks busy Reload while the original catalog is still ready, then checks it again after the configuration becomes pending. JetBrains exposes a disabled Reload button. After native completion and Stop in the active cases, the runner requires the original `serve` process to exit and validates the replacement catalog, process, and Wire binding. The malformed replacement case checks the startup diagnostic and absence of a live generation before repairing the file and invoking Reload again.
+
+The runner records each expected Wire binding by application, operation, source, and Run token. After editor shutdown and fixture teardown drain the application event streams, the runner matches every connection and launch event against those expectations. This detects late events for rejected launches and replay while allowing later operations with their own observed bindings. The reconnect case retains close RPC warnings from the killed application, verifies ownership release through Reload and daemon retirement, and requires a single replacement binding for the new source and token. Suspended-debug host loss and fingerprint races retain their native coverage.
+
+Per-attempt evidence includes revision paths and hashes, native picker observations, action outcomes, daemon snapshots, adapter and session identities, Run results and cleanup diagnostics, and a separate event stream for each application. Discovery retry retains the existing native tests until the harness can induce a recoverable discovery-only fault against a live replacement process.
+
+### Runtime qualification on December 1, 2026
+
+In the original PR #36 qualification, the editors differed when Run was the first launch after a same-path edit. The temporary reproduction inserted `s.rejectedRun("identity", "reload runtimes")` immediately before the Debug probe in `runtimeTransition` and ran `CASE=runtime.config-change.contents` for each editor. VS Code reported the fingerprint change and required Reload. JetBrains completed the new Run using application A and added no binding to B because it reused the active daemon snapshot. The original shared case detected the edit through Debug and then verified pending-state admission.
+
+The development hosts used macOS 26.7.3 arm64, VS Code 1.95.0, IntelliJ IDEA IU-262.8665.337, and `ferretd` 1.0.0-alpha.15. Validation used Go 1.26.0 for Editorium and 1.26.1 for the Wire fixture, Node.js 26.13.1, and Temurin 25.0.4.1. Native Linux, Windows, and installed-editor runtime conformance await qualification.
+
+| Check | Observed result |
+| --- | --- |
+| Shared runtime | The unscoped run passed all 18 attempts. Three scoped runs passed all nine cases on VS Code each time. Two scoped runs passed all nine cases on JetBrains each time. Both VS Code transition cases passed two further scoped repeats after the Reload observer switched to the notification center. All 67 passing attempts recorded clean harness and fixture teardown. |
+| Transitions and reload | Each path and content case kept the held Run and suspended Debug on A. The original Debug retained its local value and adapter identity. Busy Reload left the generation in place. After native completion and Stop, Reload retired that daemon and the replacement Run reached B. Both editors surfaced the malformed configuration as a startup failure and adopted the repaired revision after explicit Reload. |
+| Application loss and recovery | Both editors recorded a failed Run when A exited and retained its close diagnostics. Reload retired the original generation. B executed exactly one Run for the replacement source with result `{"marker":"B","token":"new-operation"}`. Its complete event history contained one connection and one invocation. |
+| Negative assertions | Focused Go tests rejected a wrong default, premature adoption, incorrect provider and application, unexpected cancellation, unretired generation, missing release, and replay. A temporary Go overlay changed the expected provider to `conformance-wrong-provider` in the actual VS Code `runtime.configure` case. The assertion rejected observed `App (wire)` and all harness resources closed. A separate Run-first overlay reproduced the same-path difference above. |
+| Shared regressions | Both editors passed all eleven existing execution cases and the original Wire breakpoint inspection case. |
+| Native regressions | VS Code passed 225 unit tests, its daemon smoke test, and 45 integration tests. JetBrains passed 244 unit and platform tests and 51 integration tests. The Windows argument decoder test was skipped by its host assumption. |
+| Lint and distribution | Both linters and package checks passed. The darwin-arm64 VSIX contained one daemon. The universal JetBrains ZIP contained six daemons and 26 JARs, and Plugin Verifier reported compatibility for all four configured IDE builds. An archive inspection confirmed that the VSIX, ZIP, and packaged JARs excluded the conformance drivers and fixtures. |
+
+Validation used the following commands. The runtime domain ran once unscoped and repeated under each editor scope as described above. The wrong-provider overlay returned failure as intended. The Run-first overlay passed for VS Code and captured the JetBrains discrepancy as a failed assertion.
+
+```sh
+go -C tools/editorium test -count=1 ./...
+go -C tools/editorium vet ./...
+go -C tools/editorium test -count=1 ./internal/conformance -run '^TestRuntime'
+GOWORK=off go -C fixtures/wire-host test -count=1 ./...
+make test SUITE=conformance CASE=runtime
+make test vscode SUITE=conformance CASE=runtime
+make test jetbrains SUITE=conformance CASE=runtime
+make test vscode SUITE=conformance CASE=runtime.config-change
+make test vscode SUITE=conformance CASE=execution
+make test jetbrains SUITE=conformance CASE=execution
+make test vscode SUITE=conformance CASE=debugger
+make test jetbrains SUITE=conformance CASE=debugger
+make test vscode
+make test jetbrains
+make lint vscode
+make lint jetbrains
+make package vscode TARGET=darwin-arm64
+make package-check vscode TARGET=darwin-arm64
+make package jetbrains
+make package-check jetbrains
+python3 .dist/runtime-validation/inspect-packages.py vscode
+python3 .dist/runtime-validation/inspect-packages.py jetbrains
+GOFLAGS="-overlay=$PWD/.dist/runtime-validation/wrong-provider-overlay.json" make test vscode SUITE=conformance CASE=runtime.configure
+GOFLAGS="-overlay=$PWD/.dist/runtime-validation/same-path-run-first-overlay.json" make test vscode SUITE=conformance CASE=runtime.config-change.contents
+GOFLAGS="-overlay=$PWD/.dist/runtime-validation/same-path-run-first-overlay.json" make test jetbrains SUITE=conformance CASE=runtime.config-change.contents
+```
+
+Local command logs are in `.dist/runtime-validation`. The runner retains per-attempt reports and editor and fixture logs in `.dist/conformance`.
+
+### Runtime admission follow-up on December 1, 2026
+
+The permanent active Run-first case reproduced the original defect in IntelliJ IDEA before the Kotlin fix. The second Run completed with A's marker after the file was rewritten for B, even though the case required a Reload diagnostic. The corrected case runs in both editors without an overlay.
+
+The initial VS Code observer tests seeded an old matching notification and verified that a silent launch timed out. They also observed identical successive messages and a changed reason, and preserved unexpected exceptions from the launch call. The Go runner tests accepted an empty first snapshot and rejected the unexpected binding once it arrived. They also rejected a wrong application, a binding before its action, and a replay, and accepted a correctly attributed later operation.
+
+The VS Code validation workflow for PR #36 commit `1590159` originally recorded a cancelled macOS job with no steps and unavailable logs. The cancellation cause could not be established. The targeted macOS rerun and all six dependent distribution jobs passed. This run qualifies the original PR commit's hosted native workflow. The shared conformance evidence below comes from the local follow-up changes. [VS Code validation workflow](https://github.com/MontFerret/editorium/actions/runs/46754751408)
+
+Local runs used macOS 26.7.3 arm64, VS Code 1.95.0, IntelliJ IDEA IU-262.8665.337, and the pinned `ferretd` 1.0.0-alpha.15. Initial VS Code attempts reached their assertions but timed out during Electron shutdown. A cancellation case that does not use the runtime notification observer reproduced the timeout. The successful shared VS Code runs used the same pinned executable with `--disable-gpu` through a local `EDITORIUM_VSCODE_TEST_EXECUTABLE` wrapper.
+
+| Check | Observed result |
+| --- | --- |
+| Shared transitions | All five transition cases passed three consecutive runs per editor. The active cases retained the original Run and Debug bindings through busy Reload. After explicit Reload, the replacement Run reached B. In the active Run-first case each editor recorded two bindings on A, one on B, and zero for the rejected launches. |
+| Shared regressions | Configuration, discovery, Reload, default and named selection, unavailable runtime, reconnection, execution cancellation, and execution isolation passed on both editors. All 26 final attempts per editor recorded clean teardown. |
+| Focused tests | The Go runner package passed, including its runtime assertions under the race detector. JetBrains passed 55 targeted runtime, execution, and daemon recovery tests. VS Code passed three focused workbench observer tests, including the dialog used for a Wire unavailable error. |
+| Lint and distribution | Both linters and package checks passed. The darwin-arm64 VSIX contained one daemon. The universal JetBrains ZIP contained six daemons and 26 JARs. The archive inspections found no test infrastructure entries, and the VS Code production bundle excluded the observer and driver markers. |
+
+The follow-up used these validation commands. `CASE=runtime.config-change` selects all five transition cases. The Go runner used Go 1.26.0 for its focused checks. The live commands used Go 1.26.1 or `GOTOOLCHAIN=go1.26.0+auto` to satisfy the Wire fixture's minimum.
+
+```sh
+GOTOOLCHAIN=go1.26.0+auto go -C tools/editorium test -count=1 ./internal/conformance
+GOTOOLCHAIN=go1.26.0 go -C tools/editorium test -count=1 ./internal/conformance -run '^TestRuntime' -v
+GOTOOLCHAIN=go1.26.0 go -C tools/editorium test -race -count=1 ./internal/conformance -run '^TestRuntime'
+GOTOOLCHAIN=go1.26.0 go -C tools/editorium vet ./internal/conformance
+./extensions/jetbrains/gradlew -p extensions/jetbrains test \
+  --tests '*FerretdRuntimeDiscoveryTest' --tests '*FerretExecutionClientTest' --tests '*FerretdDaemonRecoveryTest'
+(cd extensions/vscode && npm run compile &&
+  npm exec -- vscode-test --label integration --grep 'Conformance notification observer')
+make test jetbrains SUITE=conformance CASE=runtime.config-change.contents.run-first  # before the fix
+for editor in vscode jetbrains; do
+  for pass in 1 2 3; do
+    make test "$editor" SUITE=conformance CASE=runtime.config-change
+  done
+  for case_id in runtime.configure runtime.discover runtime.reload runtime.select-default runtime.select-named \
+    runtime.unavailable runtime.reconnect execution.cancel execution.isolation; do
+    make test "$editor" SUITE=conformance CASE="$case_id"
+  done
+done
+make lint vscode
+make lint jetbrains
+make package vscode TARGET=darwin-arm64
+make package-check vscode TARGET=darwin-arm64
+make package jetbrains
+make package-check jetbrains
+python3 .dist/runtime-validation/inspect-packages.py vscode
+python3 .dist/runtime-validation/inspect-packages.py jetbrains
+artifact=extensions/vscode/dist/ferret-vscode-0.3.0-darwin-arm64.vsix
+unzip -Z1 "$artifact"
+if unzip -p "$artifact" extension/out/extension.js |
+  rg -n -m 1 'Shared conformance bridge|Conformance notification observer|expected a fresh diagnostic matching'; then
+  exit 1
+fi
+git diff --check
+```
+
+Follow-up command logs are in `.dist/runtime-admission-validation` with per-attempt evidence in `.dist/conformance`. Shared conformance on Linux, Windows, and installed editors still awaits qualification. The shared `runtime.retry` contract remains open.
+
+### Conformance review follow-up on December 1, 2026
+
+The notification-center observer could accept a matching message published late by an earlier action. Four focused VS Code tests exercised the scoped recorder, including a visible stale message, a prior action publishing during a silent probe, identical and different diagnostics, and unexpected launch exceptions. The shared path transition also verifies that a busy Reload leaves the ready `App` catalog and the original daemon in place.
+
+The Wire teardown test runs a child through the fixture scanner and the runtime environment's normal close. The child emits an extra connection only after stdin reaches EOF. The initial snapshot accepts the legitimate binding. Final cleanup rejects the extra connection and accepts the control without it. A temporary Go overlay that omitted final history validation made the late-event test fail with `late connection did not fail teardown`.
+
+All five transitions passed three consecutive final runs per editor. Malformed Reload, unavailable runtime, and reconnect also passed on both editors. The 18 final attempts per editor recorded clean teardown. The Go conformance package, focused race tests, ten repetitions of the teardown regression, and Go vet passed. VS Code lint and both package commands passed. Archive inspection found one daemon in the darwin-arm64 VSIX and confirmed that the archive and production bundle excluded the recorder and driver.
+
+The review follow-up used the same macOS arm64 editor builds and pinned daemon. VS Code again used the local `--disable-gpu` wrapper. Command logs use the `review-fix-` prefix in `.dist/runtime-admission-validation`.
+
+```sh
+GOTOOLCHAIN=go1.26.0+auto go -C tools/editorium test -count=1 ./internal/conformance
+GOTOOLCHAIN=go1.26.0 go -C tools/editorium test -race -count=1 ./internal/conformance -run '^TestRuntime'
+GOTOOLCHAIN=go1.26.0 go -C tools/editorium test -count=10 ./internal/conformance -run '^TestRuntimeTeardownDrainsLateBindings$'
+GOTOOLCHAIN=go1.26.0 go -C tools/editorium vet ./internal/conformance
+(cd extensions/vscode && npm run compile)
+(cd extensions/vscode && npm exec -- vscode-test --label integration --grep 'Conformance notification observer')
+export GOTOOLCHAIN=go1.26.0+auto
+for editor in vscode jetbrains; do
+  for pass in 1 2 3; do
+    make test "$editor" SUITE=conformance CASE=runtime.config-change
+  done
+  for case_id in runtime.reload runtime.unavailable runtime.reconnect; do
+    make test "$editor" SUITE=conformance CASE="$case_id"
+  done
+done
+make lint vscode
+make package vscode TARGET=darwin-arm64
+make package-check vscode TARGET=darwin-arm64
+python3 .dist/runtime-validation/inspect-packages.py vscode
+git diff --check
+```
+
+### Qualification of the committed admission fix
+
+On commit `f39a3d3`, VS Code 1.95.0 and IntelliJ IDEA IU-262.8665.337 each passed six further shared attempts on macOS arm64 with `ferretd` 1.0.0-alpha.15. Both editors passed default and named runtime selection, startup and active Run cancellation, and Run/Debug and sibling Run isolation. All 12 attempt reports identify the commit and record clean teardown for every owned resource.
+
+The JetBrains runs used Temurin 25.0.4.1. The VS Code runs used the pinned executable with the local `--disable-gpu` wrapper. Command logs use the `closeout-` prefix in `.dist/runtime-admission-validation`. Per-attempt reports remain in `.dist/conformance`.
+
+```sh
+export GOTOOLCHAIN=go1.26.0+auto
+export GOCACHE="$PWD/.dist/runtime-admission-validation/go-build"
+export EDITORIUM_VSCODE_TEST_EXECUTABLE="$PWD/.dist/runtime-admission-validation/vscode-without-gpu"
+export EDITORIUM_VALIDATION_PINNED_ELECTRON="$PWD/extensions/vscode/.vscode-test/vscode-darwin-arm64-1.95.0/Visual Studio Code.app/Contents/MacOS/Electron"
+for editor in vscode jetbrains; do
+  for case_id in runtime.select-default runtime.select-named execution.cancel execution.isolation; do
+    make test "$editor" SUITE=conformance CASE="$case_id"
+  done
+done
+```
+
+Hosted VS Code validation on `f39a3d3` passed the native Linux, macOS, and Windows jobs and all six distribution jobs. The earlier macOS cancellation remains unexplained after the successful rerun recorded above. [VS Code validation](https://github.com/MontFerret/editorium/actions/runs/46788202298)
+
+Hosted JetBrains validation on `f39a3d3` passed Linux, macOS, and packaging. The initial Windows job failed with a 10-second timeout in `FerretInspectionPlatformTest.testRealTreeRetryKeepsEarlierRowsAndReplacesErrorLink`, an existing XDebugger platform test. A targeted rerun of the Windows job on the same commit passed the Go runner checks, Windows cleanup repetitions, and native plugin tests. The timeout did not recur, and its cause remains undetermined. [Initial Windows job](https://github.com/MontFerret/editorium/actions/runs/46788201920/job/143143563634) · [Windows rerun](https://github.com/MontFerret/editorium/actions/runs/46788201920/job/143154517328)
+
+Shared conformance on Linux, Windows, and installed editors still awaits qualification. The shared `runtime.retry` contract remains open.
 
 ## Capability policy and reporting
 
