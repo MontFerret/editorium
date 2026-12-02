@@ -27,6 +27,8 @@ func (p *inspectionRows) DebugChildrenInfo() runtime.DebugChildrenInfo {
 	known := runtime.DebugChildView{Known: true, Readable: true, Count: p.length}
 	unknown := runtime.DebugChildView{Readable: true}
 	switch p.shape {
+	case "named":
+		return runtime.DebugChildrenInfo{Named: known, Indexed: empty}
 	case "mixed":
 		return runtime.DebugChildrenInfo{Named: unknown, Indexed: known}
 	case "unreadable":

@@ -1,0 +1,2 @@
+LET answer = DEMO::IDENTITY(73)
+RETURN answer

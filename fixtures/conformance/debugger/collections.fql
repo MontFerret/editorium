@@ -1,0 +1,6 @@
+LET named = DEMO::INSPECTED("named", 3)
+LET indexed = DEMO::INSPECTED("known", 3)
+LET mixed = DEMO::INSPECTED("mixed", 3)
+LET unreadable = DEMO::INSPECTED("unreadable", 2)
+LET empty = DEMO::INSPECTED("known", 0)
+RETURN [named, indexed, mixed, unreadable, empty]

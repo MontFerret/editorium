@@ -30,14 +30,19 @@ import org.ferretlang.jetbrains.run.FerretRunConfiguration
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.select
 
-internal class NativeDebugDriver(private val project: Project, private val runtimeCases: Boolean = false) {
+internal class NativeDebugDriver(private val project: Project, private val runtimeCases: Boolean = false,
+    observedProcess: AtomicReference<ObservedDebugProcess>? = null) {
     private val executor = DefaultDebugExecutor.getDebugExecutorInstance()
     private val manager get() = XDebuggerManager.getInstance(project)
     private val runtime = NativeRuntimeSelection(project)
+    private val native = observedProcess?.let {
+        NativeDebugSession(project, runtime.configuration, it, { configuration -> start(configuration).get() }, ::disposeContent)
+    }
     val selection get() = runtime.configuration.runtimeName
     private val processes = mutableMapOf<ProcessHandle, List<String>>()
     private var source: VirtualFile? = null
@@ -50,6 +55,7 @@ internal class NativeDebugDriver(private val project: Project, private val runti
     private var sessionId = ""
     private val generation get() = (requireNotNull(session).suspendContext as FerretSuspendContext).stack.stop.generation
     fun dispatch(method: String, p: JsonObject, event: (String, String, Any) -> Unit): Any {
+        if (method.startsWith("debug.")) return onEdt { requireNotNull(native).dispatch(method, p, source, event) }
         return when (method) {
             "open" -> onEdt {
                 val path = Path.of(p["path"].asString)
@@ -230,6 +236,7 @@ internal class NativeDebugDriver(private val project: Project, private val runti
         if (closed) return
         closed = true
         try {
+            native?.close()
             descriptor?.let { content ->
                 val handler = content.processHandler
                 if (handler != null && !handler.isProcessTerminated) handler.destroyProcess()

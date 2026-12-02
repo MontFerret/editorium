@@ -1,0 +1,15 @@
+FUNC outer(seed) {
+  LET same = seed + 10
+  FUNC inner(seed) {
+    LET same = seed + 20
+    LET text = "ferret"
+    LET ready = true
+    LET missing = null
+    LET box = {items: [{values: [17, 29]}, {}], empty: []}
+    RETURN [same, text, ready, missing, box]
+  }
+  LET result = inner(seed + 1)
+  RETURN [same, result]
+}
+LET result = outer(@input)
+RETURN [result, @label, @enabled, @empty]

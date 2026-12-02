@@ -99,13 +99,16 @@ type runtimeBinding struct {
 	cursor                      int
 	operation, source, runToken string
 	debug                       bool
+	release                     bool
 }
 
 func checkApplicationHistory(app string, events []wireEvent, bindings []runtimeBinding) error {
 	type observation struct {
-		binding runtimeBinding
-		want    []string
-		seen    int
+		binding  runtimeBinding
+		want     []string
+		seen     int
+		closed   int
+		released int
 	}
 	expected := make(map[uint64]*observation, len(bindings))
 	for _, binding := range bindings {
@@ -121,6 +124,18 @@ func checkApplicationHistory(app string, events []wireEvent, bindings []runtimeB
 	for index, event := range events {
 		switch event.Event {
 		case "connected", "compile", "runSession", "runInvoked", "debugSession", "debugStart", "run":
+		case "connectionClosed", "released":
+			if binding := expected[event.ID]; binding != nil && binding.binding.release {
+				if index < binding.binding.cursor || binding.seen != len(binding.want) {
+					return fmt.Errorf("premature release for %s on application %s: %+v", binding.binding.operation, app, event)
+				}
+				if event.Event == "connectionClosed" {
+					binding.closed++
+				} else {
+					binding.released++
+				}
+			}
+			continue
 		default:
 			continue
 		}
@@ -140,6 +155,9 @@ func checkApplicationHistory(app string, events []wireEvent, bindings []runtimeB
 		seen := expected[binding.id]
 		if seen.seen != len(seen.want) {
 			return fmt.Errorf("application %s is missing %v for %s, binding %d", app, seen.want[seen.seen:], binding.operation, binding.id)
+		}
+		if binding.release && (seen.closed != 1 || seen.released != 1) {
+			return fmt.Errorf("application %s binding %d: got %d closes and %d releases, want one each", app, binding.id, seen.closed, seen.released)
 		}
 	}
 	return nil

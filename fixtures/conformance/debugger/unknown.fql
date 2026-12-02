@@ -1,0 +1,3 @@
+LET named = DEMO::INSPECTED("mixed", 103)
+LET indexed = DEMO::INSPECTED("unknown", 103)
+RETURN [named, indexed]

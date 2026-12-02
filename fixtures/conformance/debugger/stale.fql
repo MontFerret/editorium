@@ -1,0 +1,3 @@
+VAR rows = DEMO::INSPECTED("known", 100)
+rows = [777]
+RETURN rows

@@ -7,7 +7,7 @@ export interface DebugMessage {
   command?: string;
   arguments?: {
     variablesReference?: number; filter?: string; start?: number; count?: number; requestId?: number;
-    expression?: string;
+    expression?: string; context?: string; frameId?: number; startFrame?: number;
     source?: { path?: string };
     supportsVariablePaging?: boolean; supportsVariableType?: boolean;
   };
@@ -16,17 +16,26 @@ export interface DebugMessage {
   message?: string;
   body?: {
     variablesReference?: number; result?: string;
-    variables?: Array<{ name: string; value: string; type?: string; variablesReference: number;
-      namedVariables?: number; indexedVariables?: number; presentationHint?: { kind?: string } }>;
+    variables?: DebugVariable[];
+    scopes?: Array<{ name: string; variablesReference: number }>;
+    type?: string;
+    namedVariables?: number;
+    indexedVariables?: number;
     breakpoints?: Array<{ verified: boolean; line?: number; column?: number; message?: string }>;
     runtimeName?: string;
-    stackFrames?: Array<{ id: number; source?: { path?: string }; line: number; column: number }>;
+    totalFrames?: number;
+    stackFrames?: Array<{ id: number; name?: string; source?: { path?: string }; line: number; column: number }>;
     threadId?: number;
     reason?: string;
     exitCode?: number;
     category?: string;
     output?: string;
   };
+}
+
+export interface DebugVariable {
+  name: string; value: string; type?: string; variablesReference: number;
+  namedVariables?: number; indexedVariables?: number; presentationHint?: { kind?: string };
 }
 
 /** Test-only observation of DAP as actually published to the editor. */
@@ -37,8 +46,9 @@ export class DebugObserver implements vscode.Disposable {
   private readonly tracker: vscode.Disposable;
   private editorEnded = false;
   public session?: vscode.DebugSession;
+  public adapterError?: string;
 
-  public constructor(private readonly name: string, adapter?: vscode.DebugAdapter) {
+  public constructor(private readonly name: string, adapter?: vscode.DebugAdapter, private readonly limit = Infinity) {
     if (adapter) {
       this.tracker = adapter.onDidSendMessage(m => this.record(m as DebugMessage));
       return;
@@ -48,7 +58,12 @@ export class DebugObserver implements vscode.Disposable {
         if (this.session || session.name !== this.name) return undefined;
         this.session = session;
         return {
-          onWillReceiveMessage: (message: DebugMessage) => { this.requests.push(message); this.changes.fire(); },
+          onError: error => { this.adapterError = error.message; },
+          onWillReceiveMessage: (message: DebugMessage) => {
+            if (this.requests.length < this.limit) this.requests.push(message);
+            else this.overflow = true;
+            this.changes.fire();
+          },
           onDidSendMessage: (message: DebugMessage) => this.record(message),
         };
       },
@@ -62,8 +77,22 @@ export class DebugObserver implements vscode.Disposable {
   }
 
   private record(message: DebugMessage): void {
-    this.history.push(message);
+    if (this.history.length < this.limit) this.history.push(message);
+    else this.overflow = true;
     this.changes.fire();
+  }
+
+  private overflow = false;
+
+  public messages(predicate: (value: DebugMessage) => boolean, cursor = 0): DebugMessage[] {
+    if (this.overflow) throw new Error('Debugger observation history overflow');
+    return this.history.slice(cursor).filter(predicate);
+  }
+
+  public cursor(): number { return this.history.length; }
+
+  public since(cursor: number, predicate: (value: DebugMessage) => boolean): Promise<DebugMessage> {
+    return this.until(() => this.messages(predicate, cursor)[0], 'DAP message after action');
   }
 
   public count(predicate: (value: DebugMessage) => boolean): number {
@@ -118,6 +147,7 @@ export class DebugObserver implements vscode.Disposable {
   private until<T>(find: () => T | undefined, description: string): Promise<T> {
     return new Promise((resolve, reject) => {
       const check = () => {
+        if (this.overflow) { clearTimeout(timer); listener.dispose(); reject(new Error('Debugger observation history overflow')); return; }
         const found = find();
         if (found !== undefined) { clearTimeout(timer); listener.dispose(); resolve(found); }
       };
