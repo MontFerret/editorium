@@ -450,6 +450,30 @@ python3 .dist/runtime-validation/inspect-packages.py vscode
 git diff --check
 ```
 
+### Qualification of the committed admission fix
+
+On commit `f39a3d3`, VS Code 1.95.0 and IntelliJ IDEA IU-262.8665.337 each passed six further shared attempts on macOS arm64 with `ferretd` 1.0.0-alpha.15. Both editors passed default and named runtime selection, startup and active Run cancellation, and Run/Debug and sibling Run isolation. All 12 attempt reports identify the commit and record clean teardown for every owned resource.
+
+The JetBrains runs used Temurin 25.0.4.1. The VS Code runs used the pinned executable with the local `--disable-gpu` wrapper. Command logs use the `closeout-` prefix in `.dist/runtime-admission-validation`. Per-attempt reports remain in `.dist/conformance`.
+
+```sh
+export GOTOOLCHAIN=go1.26.0+auto
+export GOCACHE="$PWD/.dist/runtime-admission-validation/go-build"
+export EDITORIUM_VSCODE_TEST_EXECUTABLE="$PWD/.dist/runtime-admission-validation/vscode-without-gpu"
+export EDITORIUM_VALIDATION_PINNED_ELECTRON="$PWD/extensions/vscode/.vscode-test/vscode-darwin-arm64-1.95.0/Visual Studio Code.app/Contents/MacOS/Electron"
+for editor in vscode jetbrains; do
+  for case_id in runtime.select-default runtime.select-named execution.cancel execution.isolation; do
+    make test "$editor" SUITE=conformance CASE="$case_id"
+  done
+done
+```
+
+Hosted VS Code validation on `f39a3d3` passed the native Linux, macOS, and Windows jobs and all six distribution jobs. The earlier macOS cancellation remains unexplained after the successful rerun recorded above. [VS Code validation](https://github.com/MontFerret/editorium/actions/runs/46788202298)
+
+Hosted JetBrains validation on `f39a3d3` passed Linux, macOS, and packaging. The initial Windows job failed with a 10-second timeout in `FerretInspectionPlatformTest.testRealTreeRetryKeepsEarlierRowsAndReplacesErrorLink`, an existing XDebugger platform test. A targeted rerun of the Windows job on the same commit passed the Go runner checks, Windows cleanup repetitions, and native plugin tests. The timeout did not recur, and its cause remains undetermined. [Initial Windows job](https://github.com/MontFerret/editorium/actions/runs/46788201920/job/143143563634) · [Windows rerun](https://github.com/MontFerret/editorium/actions/runs/46788201920/job/143154517328)
+
+Shared conformance on Linux, Windows, and installed editors still awaits qualification. The shared `runtime.retry` contract remains open.
+
 ## Capability policy and reporting
 
 The shared case registry owns IDs, assertions, capability requirements, and applicability. A centrally reviewed policy defines **required common** capabilities per integration, **optional** features for which support may vary, and **editor-specific** behavior owned by native suites. A **known platform limitation** qualifies a particular editor, version, OS, and case with a reason, evidence, and review condition. Keep even an approved limitation visible. A driver reports available operations and native observations. It has no authority to waive a requirement.
