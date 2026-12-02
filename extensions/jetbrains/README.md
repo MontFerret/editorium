@@ -293,9 +293,13 @@ The first Run or runtime discovery request lazily starts a dedicated execution
 daemon for that project.
 The plugin verifies the exact bundled binary version and requires API major 1
 with minor 1 or later. A configured catalog or any explicit runtime name requires
-API 1.3 or newer within major 1. Run uses the catalog from the daemon it borrowed
-and checks the returned session name before starting a query. Applying a new
-configuration during preparation takes effect for new launches after Reload.
+API 1.3 or newer within major 1. Run uses the admitted daemon's catalog,
+verifies the adopted configuration file before acquiring a session, and checks
+the returned session name before starting a query. An in-place edit or an
+unreadable file requires **Reload runtimes** before new Run or Debug launches
+can acquire a binding. Operations that already hold a binding can finish on
+their original runtime. Applying a new configuration path during preparation
+takes effect for new launches after Reload.
 Opening a Ferret file may start language support but does not start execution
 infrastructure. Subsequent runs reuse the execution daemon; concurrent runs
 have independent parameters, results, working directories, and cancellation.

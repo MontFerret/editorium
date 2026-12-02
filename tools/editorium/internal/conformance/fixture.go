@@ -24,11 +24,15 @@ type fixture struct {
 
 func startFixture(binary, root string, log *os.File) (*fixture, error) {
 	cmd := exec.Command(binary, "-control", "-root", root)
-	pipe, writer := io.Pipe()
 	cmd.Dir = root
+	return startFixtureCommand(cmd, log)
+}
+
+func startFixtureCommand(cmd *exec.Cmd, log *os.File) (*fixture, error) {
+	pipe, writer := io.Pipe()
 	cmd.Stdout = io.MultiWriter(log, writer)
 	cmd.Stderr = log
-	f := &fixture{events: newHistory[wireEvent](), drained: make(chan struct{}), stream: writer, binary: binary}
+	f := &fixture{events: newHistory[wireEvent](), drained: make(chan struct{}), stream: writer, binary: cmd.Path}
 	go func() {
 		defer close(f.drained)
 		defer pipe.Close()

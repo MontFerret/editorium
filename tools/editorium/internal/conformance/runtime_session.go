@@ -150,25 +150,6 @@ func (s *runtimeSession) preserved(before runtimeProcess) {
 	s.require(current == before, "admitted work lost daemon %+v, now %+v", before, current)
 }
 
-func (s *runtimeSession) cursors() map[*runtimeApplication]int {
-	cursors := make(map[*runtimeApplication]int, len(s.fixtures.apps))
-	for _, app := range s.fixtures.apps {
-		cursors[app] = app.events.cursor()
-	}
-	return cursors
-}
-
-func (s *runtimeSession) otherApplications(cursors map[*runtimeApplication]int, expected *runtimeApplication) {
-	for _, app := range s.fixtures.apps {
-		if app == expected {
-			continue
-		}
-		if s.err == nil {
-			s.err = checkApplicationBinding(app.events.snapshot(), cursors[app], app.evidence.Name)
-		}
-	}
-}
-
 func (s *runtimeSession) appEvent(app *runtimeApplication, cursor int, kind string, id uint64, token string) (observed wireEvent) {
 	if s.err == nil {
 		*s.phase = "Wire " + app.evidence.Name + " " + kind
@@ -177,11 +158,19 @@ func (s *runtimeSession) appEvent(app *runtimeApplication, cursor int, kind stri
 	return
 }
 
-func (s *runtimeSession) connection(app *runtimeApplication, cursor int, path, kind string) uint64 {
-	compiled := s.appEvent(app, cursor, "compile", 0, path)
-	s.require(compiled.ID != 0, "compilation of %s missing Wire connection", path)
-	s.appEvent(app, cursor, "connected", compiled.ID, "")
-	s.appEvent(app, cursor, kind, compiled.ID, "")
+func (s *runtimeSession) connection(app *runtimeApplication, binding runtimeBinding) uint64 {
+	compiled := s.appEvent(app, binding.cursor, "compile", 0, binding.source)
+	s.require(compiled.ID != 0, "compilation of %s missing Wire connection", binding.source)
+	s.appEvent(app, binding.cursor, "connected", compiled.ID, "")
+	kind := "runInvoked"
+	if binding.debug {
+		kind = "debugSession"
+	}
+	s.appEvent(app, binding.cursor, kind, compiled.ID, "")
+	if s.err == nil {
+		binding.id = compiled.ID
+		app.bindings = append(app.bindings, binding)
+	}
 	return compiled.ID
 }
 
@@ -208,21 +197,24 @@ func (s *runtimeSession) successfulRun(record *executionEvidence, cursor int, ru
 	record.Result, s.err = checkRuntimeResult(terminal, runtimeName, provider, result)
 }
 
-func (s *runtimeSession) runOn(file, name, result string, bindings map[string]any, app *runtimeApplication) uint64 {
-	cursors := s.cursors()
+func (s *runtimeSession) runOn(file, name, result string, bindings map[string]any, app *runtimeApplication) {
+	var wireCursor int
+	if app != nil {
+		wireCursor = app.events.cursor()
+	}
 	record, cursor := s.invoke(file, bindings)
 	s.admission(record, cursor)
 	s.successfulRun(record, cursor, name, result, app)
 	if app != nil {
-		record.WireBinding = s.connection(app, cursors[app], record.Source.Path, "runInvoked")
-		s.release(app, cursors[app], record.WireBinding)
+		token, _ := bindings["token"].(string)
+		record.WireBinding = s.connection(app, runtimeBinding{
+			cursor: wireCursor, operation: record.ID, source: record.Source.Path, runToken: token,
+		})
+		s.release(app, wireCursor, record.WireBinding)
 	}
-	s.otherApplications(cursors, app)
-	return record.WireBinding
 }
 
 func (s *runtimeSession) rejectedRun(file string, diagnostics ...string) executionTerminal {
-	cursors := s.cursors()
 	record, cursor := s.invoke(file, nil)
 	terminal := s.observeTerminal(record, cursor)
 	if s.err == nil {
@@ -231,7 +223,6 @@ func (s *runtimeSession) rejectedRun(file string, diagnostics ...string) executi
 	s.require((terminal.Outcome == "failed" || terminal.Outcome == "rejected") &&
 		!terminal.ResultPresent && terminal.ResultText == "" && diagnosticMatches(terminal.Raw, diagnostics...),
 		"Run %s did not surface expected runtime failure %v: %+v", record.ID, diagnostics, terminal)
-	s.otherApplications(cursors, nil)
 	return terminal
 }
 
@@ -245,7 +236,9 @@ func (s *runtimeSession) heldRun(app *runtimeApplication, token string) (*execut
 	record, runCursor := s.invoke("held", map[string]any{"token": token})
 	record.BlockToken = token
 	s.admission(record, runCursor)
-	record.WireBinding = s.connection(app, cursor, record.Source.Path, "runInvoked")
+	record.WireBinding = s.connection(app, runtimeBinding{
+		cursor: cursor, operation: record.ID, source: record.Source.Path, runToken: token,
+	})
 	s.appEvent(app, cursor, "runSession", record.WireBinding, token)
 	s.appEvent(app, cursor, "held", 0, "block:"+token)
 	return record, runCursor, cursor
@@ -255,7 +248,10 @@ func (s *runtimeSession) pause(name string, app *runtimeApplication) int {
 	if s.err != nil {
 		return -1
 	}
-	cursors := s.cursors()
+	var wireCursor int
+	if app != nil {
+		wireCursor = app.events.cursor()
+	}
 	path := s.source("inspect")
 	s.call("open", map[string]string{"path": path}, nil)
 	s.call("breakpoint", map[string]int{"line": 1, "column": 0}, nil)
@@ -272,9 +268,10 @@ func (s *runtimeSession) pause(name string, app *runtimeApplication) int {
 			filepath.Clean(record.Stop.Position.Path) == path, "unexpected Debug stop: %+v", record.Stop)
 	}
 	if app != nil {
-		record.Binding = s.connection(app, cursors[app], path, "debugSession")
+		record.Binding = s.connection(app, runtimeBinding{
+			cursor: wireCursor, operation: record.Launch.Session, source: path, debug: true,
+		})
 	}
-	s.otherApplications(cursors, app)
 	s.runtime.Debug = append(s.runtime.Debug, record)
 	return len(s.runtime.Debug) - 1
 }
@@ -323,13 +320,11 @@ func (s *runtimeSession) stopDebug(index int, app *runtimeApplication) {
 }
 
 func (s *runtimeSession) rejectedDebug(id string, active int, diagnostics ...string) runtimeAction {
-	cursors := s.cursors()
 	var action runtimeAction
 	s.call("launch", map[string]any{"probe": true, "id": id, "path": s.source("inspect")}, &action)
 	s.runtime.Actions = append(s.runtime.Actions, action)
 	s.require((action.Outcome == "rejected" || action.Outcome == "failed") &&
 		diagnosticMatches(action.Diagnostic, diagnostics...), "Debug probe %s did not surface %v: %+v", id, diagnostics, action)
-	s.otherApplications(cursors, nil)
 	if active < 0 {
 		s.noLiveChildren("dap")
 	}

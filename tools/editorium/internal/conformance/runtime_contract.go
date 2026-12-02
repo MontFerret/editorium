@@ -94,31 +94,53 @@ func checkReplacement(before, after runtimeProcess, processes []runtimeProcess) 
 	return fmt.Errorf("replacement did not retire daemon %d and adopt a different live daemon: %+v", before.PID, processes)
 }
 
-func checkReplay(events []wireEvent, operation, token string, binding uint64) error {
-	var connected, invoked, compiled, sessions int
-	for _, event := range events {
-		switch event.Event {
-		case "connected":
-			connected++
-		case "compile":
-			compiled++
-			if event.ID != binding || filepath.Clean(event.Token) != operation {
-				return fmt.Errorf("unexpected replacement compilation: %+v", event)
-			}
-		case "runInvoked":
-			invoked++
-			if event.ID != binding {
-				return fmt.Errorf("unexpected replacement invocation: %+v", event)
-			}
-		case "runSession":
-			sessions++
-			if event.ID != binding || event.Token != token {
-				return fmt.Errorf("unexpected replacement session: %+v", event)
-			}
-		}
+type runtimeBinding struct {
+	id                          uint64
+	cursor                      int
+	operation, source, runToken string
+	debug                       bool
+}
+
+func checkApplicationHistory(app string, events []wireEvent, bindings []runtimeBinding) error {
+	type observation struct {
+		binding runtimeBinding
+		want    []string
+		seen    int
 	}
-	if connected != 1 || invoked != 1 || compiled != 1 || sessions != 1 {
-		return fmt.Errorf("replacement saw %d connections, %d invocations, %d compilations, %d sessions", connected, invoked, compiled, sessions)
+	expected := make(map[uint64]*observation, len(bindings))
+	for _, binding := range bindings {
+		if binding.id == 0 || expected[binding.id] != nil {
+			return fmt.Errorf("application %s reused binding %d for %s", app, binding.id, binding.operation)
+		}
+		want := []string{"connected", "compile", "runSession", "runInvoked"}
+		if binding.debug {
+			want = []string{"connected", "compile", "debugSession", "debugStart"}
+		}
+		expected[binding.id] = &observation{binding: binding, want: want}
+	}
+	for index, event := range events {
+		switch event.Event {
+		case "connected", "compile", "runSession", "runInvoked", "debugSession", "debugStart", "run":
+		default:
+			continue
+		}
+		seen := expected[event.ID]
+		if seen == nil {
+			return fmt.Errorf("unexpected binding on application %s: %+v", app, event)
+		}
+		binding := seen.binding
+		if index < binding.cursor || seen.seen == len(seen.want) || event.Event != seen.want[seen.seen] ||
+			(event.Event == "compile" && filepath.Clean(event.Token) != binding.source) ||
+			(event.Event == "runSession" && event.Token != binding.runToken) {
+			return fmt.Errorf("unexpected event for %s on application %s, binding %d: %+v", binding.operation, app, binding.id, event)
+		}
+		seen.seen++
+	}
+	for _, binding := range bindings {
+		seen := expected[binding.id]
+		if seen.seen != len(seen.want) {
+			return fmt.Errorf("application %s is missing %v for %s, binding %d", app, seen.want[seen.seen:], binding.operation, binding.id)
+		}
 	}
 	return nil
 }
@@ -142,15 +164,6 @@ func checkRuntimeResult(terminal executionTerminal, runtimeName, provider, want 
 		return result, fmt.Errorf("Run used %q (%q), want %q (%q)", terminal.Runtime, terminal.Provider, runtimeName, provider)
 	}
 	return result, nil
-}
-
-func checkApplicationBinding(events []wireEvent, cursor int, app string) error {
-	for _, event := range events[cursor:] {
-		if event.Event == "connected" {
-			return fmt.Errorf("unexpected binding on application %s: %+v", app, event)
-		}
-	}
-	return nil
 }
 
 func collectRuntimeCleanup(messages []message, records []*executionEvidence, lostRun string) error {

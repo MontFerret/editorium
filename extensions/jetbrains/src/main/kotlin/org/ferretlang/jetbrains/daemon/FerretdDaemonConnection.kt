@@ -142,7 +142,9 @@ internal class FerretdDaemonConnection private constructor(
     }
 
     internal class Configuration(val path: String) {
-        var stale = false // Guarded by the connection lock. Only Reload creates a fresh revision at the same path.
+        // Guarded by the connection lock. The adopted fingerprint survives daemon loss.
+        var fingerprint: FerretRuntimeConfigFingerprint? = null
+        var stale = false
     }
 
     internal class Launch internal constructor(
@@ -152,7 +154,11 @@ internal class FerretdDaemonConnection private constructor(
     ) : AutoCloseable {
         private val closed = AtomicBoolean()
         suspend fun generation(): Generation = owner.generation(config)
+
+        suspend fun verifyConfiguration() = owner.verifyConfiguration(config, owner.fingerprint(config))
+
         suspend fun resolveRuntime(generation: Generation): FerretRuntimeDescriptor {
+            verifyConfiguration()
             if (!generation.info.supportsRuntimeSelection) {
                 if (config.path.isNotEmpty() || runtimeName.isNotEmpty()) {
                     throw ExecutionException(
@@ -173,10 +179,8 @@ internal class FerretdDaemonConnection private constructor(
         suspend fun prepareDebugRuntime(): FerretDebugRuntime {
             if (config.path.isEmpty() && runtimeName.isEmpty()) return FerretDebugRuntime.LOCAL
             val source = generation()
-            val fingerprint = source.fingerprint
-            return FerretDebugRuntime(resolveRuntime(source), fingerprint?.path) {
-                owner.verifyConfiguration(config, fingerprint)
-            }
+            val runtime = resolveRuntime(source)
+            return FerretDebugRuntime(runtime, owner.fingerprint(config)?.path, ::verifyConfiguration)
         }
 
         override fun close() {
@@ -307,8 +311,7 @@ internal class FerretdDaemonConnection private constructor(
                 if (isLive(generation)) return generation
             }
             starting ?: coroutineScope.async(Dispatchers.Default, start = CoroutineStart.LAZY) {
-                val file = withContext(Dispatchers.IO) { FerretRuntimeConfigFile.resolve(config.path, projectBase()) }
-                startGeneration(sequence.incrementAndGet(), config, file)
+                startGeneration(sequence.incrementAndGet(), config)
             }.also { startup ->
                 starting = startup
                 startup.invokeOnCompletion { synchronized(lock) { if (starting === startup) starting = null } }
@@ -395,31 +398,33 @@ internal class FerretdDaemonConnection private constructor(
         lifetime.cancelAndJoin()
     }
 
-    private suspend fun startGeneration(number: Long, config: Configuration, file: Path?): Generation {
-        val fingerprint = file?.let {
-            try {
-                captureFingerprint(it)
-            } catch (error: Exception) {
-                if (error !is IOException && error !is SecurityException) throw error
-                // Resolution already validated this file. Losing access now invalidates this revision.
-                currentCoroutineContext().ensureActive()
-                synchronized(lock) { rejectStaleConfiguration(config) }
-            }
+    private fun fingerprint(config: Configuration): FerretRuntimeConfigFingerprint? =
+        synchronized(lock) { config.fingerprint }
+
+    private suspend fun startGeneration(number: Long, config: Configuration): Generation {
+        val adoptedFingerprint = fingerprint(config)
+        val fingerprint = if (adoptedFingerprint != null) {
+            verifyConfiguration(config, adoptedFingerprint)
+            adoptedFingerprint
+        } else {
+            val file = withContext(Dispatchers.IO) { FerretRuntimeConfigFile.resolve(config.path, projectBase()) }
+            file?.let { captureConfiguration(config, it) }
         }
         val daemon = try {
-            launcher.start(file)
+            launcher.start(fingerprint?.path)
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
             verifyConfiguration(config, fingerprint)
             throw error
         }
-        val generation = Generation(number, daemon, fingerprint)
+        val generation = Generation(number, daemon)
         try {
             verifyConfiguration(config, fingerprint)
             if (generation.lost.isCompleted) throw generation.lost.await()
             synchronized(lock) {
                 checkOpen()
                 check(adopted === config) { "The Ferret runtime configuration changed during startup." }
+                config.fingerprint = fingerprint
                 generations.add(generation)
                 active = generation
             }
@@ -434,14 +439,28 @@ internal class FerretdDaemonConnection private constructor(
         }
     }
 
+    private suspend fun captureConfiguration(config: Configuration, file: Path): FerretRuntimeConfigFingerprint =
+        try {
+            captureFingerprint(file)
+        } catch (error: Exception) {
+            if (error !is IOException && error !is SecurityException) throw error
+            // Resolution already validated this file. Losing access now invalidates this revision.
+            val context = currentCoroutineContext()
+            synchronized(lock) {
+                context.ensureActive()
+                rejectStaleConfiguration(config)
+            }
+        }
+
     private suspend fun verifyConfiguration(
         config: Configuration,
         fingerprint: FerretRuntimeConfigFingerprint?,
     ) {
         if (fingerprint == null) return
         val matches = fingerprint.matches()
-        currentCoroutineContext().ensureActive()
+        val context = currentCoroutineContext()
         synchronized(lock) {
+            context.ensureActive()
             if (!matches || config.stale) rejectStaleConfiguration(config)
         }
     }
@@ -535,7 +554,6 @@ internal class FerretdDaemonConnection private constructor(
     internal class Generation(
         val number: Long,
         daemon: StartedFerretdDaemon,
-        val fingerprint: FerretRuntimeConfigFingerprint?,
     ) {
         val info = daemon.info
         var catalog: Deferred<FerretRuntimeCatalog>? = null

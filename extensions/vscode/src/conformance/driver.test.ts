@@ -9,6 +9,7 @@ import { LanguageServerObserver } from './language-server-observer';
 import { DebugDriver } from './debug-driver';
 import { ExecutionDriver } from './execution-driver';
 import { Workbench } from './workbench';
+import { RuntimeDiagnostics } from './runtime-diagnostics';
 
 suite('Shared conformance bridge', () => {
   test('serves native editor operations', async () => {
@@ -45,7 +46,9 @@ suite('Shared conformance bridge', () => {
       }
     };
     const processes = language ? undefined : new FerretdProcesses(executable);
+    let diagnostics: RuntimeDiagnostics | undefined;
     try {
+      if (runtime) diagnostics = new RuntimeDiagnostics();
       if (!language)
         await vscode.workspace
           .getConfiguration('debug')
@@ -61,13 +64,16 @@ suite('Shared conformance bridge', () => {
           executable,
           vscode.ConfigurationTarget.Workspace,
         );
-      if (!language)
-        await vscode.extensions.getExtension(extensionId)!.activate();
+      if (!language) {
+        const extension = vscode.extensions.getExtension(extensionId)!;
+        if (diagnostics) await diagnostics.activate(() => extension.activate());
+        else await extension.activate();
+      }
       const workbench = await Workbench.connect(
         process.env.FERRET_TEST_USER_DATA!,
       );
       if (observer) documents = new LanguageDriver(observer, workbench);
-      if (processes) debug = new DebugDriver(workbench, processes, emit, runtime);
+      if (processes) debug = new DebugDriver(workbench, processes, emit, diagnostics);
       if (execution || runtime) {
         run = new ExecutionDriver(documents!, workbench, emit, runtime);
         await run.initialize();
@@ -118,7 +124,7 @@ suite('Shared conformance bridge', () => {
     } finally {
       input.close();
       socket.end();
-      try { await close(); } finally { observer?.dispose(); processes?.dispose(); }
+      try { await close(); } finally { observer?.dispose(); processes?.dispose(); diagnostics?.dispose(); }
     }
   });
 });

@@ -22,14 +22,21 @@ func runtimeCases() []Case {
 	const recovered = "runtime/recovered.fql"
 	run := []string{"select", "document.open", "execution.start"}
 	debug := append(append([]string{}, run...), "open", "breakpoint", "launch", "locals", "stop", "runtime.reload")
-	transitions := []string{identity, inspect, held}
+	transitions := []string{identity, inspect, held, recovered}
+	transition := func(id string, change runtimeChange, active bool) Case {
+		return makeCase(id, func(s *runtimeSession) error { return runtimeTransition(s, change, active) },
+			transitions, debug, "runtime.config-change", "runtime.reload")
+	}
 	return []Case{
 		makeCase("runtime.configure", runtimeConfigure, []string{identity}, run),
 		makeCase("runtime.discover", runtimeDiscover, nil, []string{"select", "runtime.reload"}),
 		makeCase("runtime.select-default", runtimeDefault, []string{identity, inspect}, debug),
 		makeCase("runtime.select-named", runtimeNamed, []string{identity, inspect}, debug),
-		makeCase("runtime.config-change", func(s *runtimeSession) error { return runtimeTransition(s, false) }, transitions, debug, "runtime.config-change", "runtime.reload"),
-		makeCase("runtime.config-change.contents", func(s *runtimeSession) error { return runtimeTransition(s, true) }, transitions, debug, "runtime.config-change", "runtime.reload"),
+		transition("runtime.config-change", changePath, true),
+		transition("runtime.config-change.contents", debugFirst, true),
+		transition("runtime.config-change.contents.run-first", runFirst, true),
+		transition("runtime.config-change.contents.idle.run-first", runFirst, false),
+		transition("runtime.config-change.contents.idle.debug-first", debugFirst, false),
 		makeCase("runtime.reload", runtimeFailedReload, []string{identity}, append(run, "runtime.reload")),
 		makeCase("runtime.unavailable", runtimeUnavailable, []string{identity, inspect}, debug),
 		makeCase("runtime.reconnect", runtimeReconnect, []string{held, recovered}, append(run, "runtime.reload")),
@@ -69,7 +76,6 @@ func runtimeDiscover(s *runtimeSession) error {
 	s.writeConfig(pending, wireRuntime, map[string]string{wireRuntime: a.endpoint})
 	s.apply(initial)
 	s.noLiveChildren("serve")
-	cursors := s.cursors()
 	s.catalog(canaryRuntime, wireRuntime, canaryRuntime)
 	s.liveProcess("serve", initial)
 	s.selectRuntime(canaryRuntime)
@@ -82,7 +88,6 @@ func runtimeDiscover(s *runtimeSession) error {
 	s.reload("ready")
 	s.catalog(wireRuntime, wireRuntime)
 	observeSaved(s.discover(), "unavailable")
-	s.otherApplications(cursors, nil)
 	return s.err
 }
 
@@ -134,7 +139,15 @@ func runtimeNamed(s *runtimeSession) error {
 	return s.err
 }
 
-func runtimeTransition(s *runtimeSession, samePath bool) error {
+type runtimeChange int
+
+const (
+	changePath runtimeChange = iota
+	debugFirst
+	runFirst
+)
+
+func runtimeTransition(s *runtimeSession, change runtimeChange, active bool) error {
 	a := s.application("A")
 	b := s.application("B")
 	if s.err != nil {
@@ -147,47 +160,62 @@ func runtimeTransition(s *runtimeSession, samePath bool) error {
 	s.selectRuntime("")
 	daemon := s.liveProcess("serve", initial)
 	const token = "surviving-run"
-	record, runCursor, wireCursor := s.heldRun(a, token)
-	debug := s.pause(wireRuntime, a)
-	s.locals(debug, "A")
+	var record *executionEvidence
+	var runCursor, wireCursor int
+	debug := -1
+	if active {
+		record, runCursor, wireCursor = s.heldRun(a, token)
+		debug = s.pause(wireRuntime, a)
+		s.locals(debug, "A")
+		if change == changePath {
+			blocked := s.reload("blocked")
+			s.require(blocked.Catalog.Default == wireRuntime, "busy Reload changed the ready catalog: %+v", blocked)
+		}
+	} else {
+		s.runOn("identity", wireRuntime, `"A"`, nil, a)
+		s.noLiveChildren("dap")
+	}
 	s.preserved(daemon)
-	if samePath {
+	if change != changePath {
 		pending = initial
 	}
 	s.writeConfig(pending, canaryRuntime, map[string]string{canaryRuntime: b.endpoint})
-	if samePath {
-		s.rejectedDebug("Detect changed runtime file", debug, "reload runtimes")
-	} else {
+	switch change {
+	case changePath:
 		s.apply(pending)
+	case debugFirst:
+		s.rejectedDebug("Detect changed runtime file", debug, "reload runtimes")
+	case runFirst:
+		s.rejectedRun("identity", "reload runtimes")
 	}
 	pendingView := s.discover()
 	s.require(pendingView.Default == "" && diagnosticMatches(pendingView.Diagnostic, "reload runtimes"), "expected pending configuration, got %+v", pendingView)
-	s.rejectedRun("identity", "reload runtimes")
-	s.reload("blocked")
-	s.preserved(daemon)
-	if s.err == nil {
-		child := s.liveProcess("dap", initial)
-		s.require(child.PID == s.runtime.Debug[debug].Launch.PID, "active adapter replaced: %+v", child)
+	if change == runFirst {
+		s.rejectedDebug("Reject pending runtime file", debug, "reload runtimes")
+	} else {
+		s.rejectedRun("identity", "reload runtimes")
 	}
-	s.locals(debug, "A")
-	s.otherApplications(map[*runtimeApplication]int{a: a.events.cursor()}, a)
-	if s.err == nil {
-		s.err = a.control("release", "block:"+token)
+	if active {
+		s.reload("blocked")
+		s.preserved(daemon)
+		if s.err == nil {
+			child := s.liveProcess("dap", initial)
+			s.require(child.PID == s.runtime.Debug[debug].Launch.PID, "active adapter replaced: %+v", child)
+		}
+		s.locals(debug, "A")
+		if s.err == nil {
+			s.err = a.control("release", "block:"+token)
+		}
+		s.successfulRun(record, runCursor, wireRuntime, fmt.Sprintf("%q", token), a)
+		s.release(a, wireCursor, record.WireBinding)
+		s.stopDebug(debug, a)
 	}
-	s.successfulRun(record, runCursor, wireRuntime, fmt.Sprintf("%q", token), a)
-	s.release(a, wireCursor, record.WireBinding)
-	s.stopDebug(debug, a)
 	s.preserved(daemon)
-	aRetired := a.events.cursor()
 	s.reload("ready")
 	s.catalog(canaryRuntime, canaryRuntime)
 	newDaemon := s.replacement(daemon, pending)
-	binding := s.runOn("identity", canaryRuntime, `"B"`, nil, b)
+	s.runOn("recovered", canaryRuntime, `{"marker":"B","token":"replacement"}`, map[string]any{"token": "replacement"}, b)
 	s.preserved(newDaemon)
-	if s.err == nil {
-		a.finalCheck = func(events []wireEvent) error { return checkApplicationBinding(events, aRetired, "A") }
-		b.finalCheck = func(events []wireEvent) error { return checkReplay(events, s.source("identity"), "", binding) }
-	}
 	return s.err
 }
 
@@ -275,13 +303,7 @@ func runtimeReconnect(s *runtimeSession) error {
 	s.reload("ready")
 	s.catalog(wireRuntime, wireRuntime)
 	newDaemon := s.replacement(daemon, recovered)
-	s.otherApplications(map[*runtimeApplication]int{a: a.events.cursor()}, nil)
-	binding := s.runOn("recovered", wireRuntime, `{"marker":"B","token":"new-operation"}`, map[string]any{"token": recoveredToken}, b)
+	s.runOn("recovered", wireRuntime, `{"marker":"B","token":"new-operation"}`, map[string]any{"token": recoveredToken}, b)
 	s.preserved(newDaemon)
-	if s.err == nil {
-		b.finalCheck = func(events []wireEvent) error {
-			return checkReplay(events, s.source("recovered"), recoveredToken, binding)
-		}
-	}
 	return s.err
 }

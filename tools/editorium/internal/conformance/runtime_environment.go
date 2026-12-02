@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -11,9 +12,9 @@ import (
 
 type runtimeApplication struct {
 	*fixture
-	log        *os.File
-	evidence   *runtimeApplicationEvidence
-	finalCheck func([]wireEvent) error
+	log      *os.File
+	evidence *runtimeApplicationEvidence
+	bindings []runtimeBinding
 }
 
 type runtimeEnvironment struct {
@@ -93,9 +94,10 @@ func (e *runtimeEnvironment) close(record func(string, error)) {
 		err = errors.Join(err, a.close(), a.log.Close())
 		a.evidence.Lost = a.lost
 		a.evidence.Events = a.events.snapshot()
-		if a.finalCheck != nil {
-			err = errors.Join(err, a.finalCheck(a.evidence.Events))
+		if streamErr := a.events.terminalError(); streamErr != io.EOF {
+			err = errors.Join(err, fmt.Errorf("incomplete Wire event history (stream ended with %v)", streamErr))
 		}
+		err = errors.Join(err, checkApplicationHistory(a.evidence.Name, a.evidence.Events, a.bindings))
 		record(fmt.Sprintf("Wire application %s (%d)", a.evidence.Name, a.evidence.PID), err)
 	}
 	if e.offline != nil {

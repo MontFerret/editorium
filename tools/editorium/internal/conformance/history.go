@@ -45,6 +45,12 @@ func (h *history[T]) snapshot() []T {
 	defer h.mu.Unlock()
 	return append([]T(nil), h.items...)
 }
+
+func (h *history[T]) terminalError() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.err
+}
 func (h *history[T]) cursor() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()

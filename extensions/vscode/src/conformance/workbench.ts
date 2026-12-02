@@ -1,6 +1,9 @@
 import type { Browser, Locator, Page } from 'playwright-core';
 import { connectWorkbench } from '../integration/workbench-window';
 import * as vscode from 'vscode';
+import type { RuntimeDiagnostics } from './runtime-diagnostics';
+
+const busyReload = 'Wait for Ferret Run and Debug launches to finish before reloading runtimes.';
 
 export class Workbench {
   private constructor(private readonly browser: Browser, private readonly page: Page) {}
@@ -75,29 +78,16 @@ export class Workbench {
     return { name: observed === 'Daemon default' ? '' : observed };
   }
 
-  async reloadRuntimes() {
-    await vscode.commands.executeCommand('ferret.reloadRuntimes');
+  async reloadRuntimes(diagnostics: RuntimeDiagnostics) {
+    const { messages } = await diagnostics.command(() => vscode.commands.executeCommand('ferret.reloadRuntimes'));
+    const diagnostic = messages[0];
+    if (messages.length === 1 && diagnostic === busyReload)
+      return { outcome: 'blocked', diagnostic, catalog: await this.runtimeCatalog() };
     const catalog = await this.runtimeCatalog();
-    if (!catalog.default && /reload runtimes/i.test(catalog.diagnostic ?? '') &&
-      !/invalid runtime configuration/i.test(catalog.diagnostic ?? '')) {
-      // Older launch errors can fill the visible toasts. The notification center retains the Reload result.
-      await vscode.commands.executeCommand('notifications.showList');
-      try {
-        const busy = this.page.locator('.notifications-center .notification-list-item-message')
-          .filter({ hasText: 'Wait for Ferret Run and Debug launches to finish before reloading runtimes.' });
-        return { outcome: 'blocked', diagnostic: await busy.innerText(), catalog };
-      } finally {
-        await vscode.commands.executeCommand('notifications.hideList');
-      }
-    }
-    return { outcome: catalog.default ? 'ready' : 'failed', diagnostic: catalog.diagnostic, catalog };
-  }
-
-  async debugFailure() {
-    const message = this.page.locator('.notifications-toasts .notification-list-item-message')
-      .filter({ hasText: /reload runtimes|runtime.*unavailable/i }).last();
-    await message.waitFor();
-    return message.innerText();
+    if (messages.length === 0 && catalog.default) return { outcome: 'ready', catalog };
+    if (messages.length === 1 && !catalog.default && diagnostic === catalog.diagnostic)
+      return { outcome: 'failed', diagnostic, catalog };
+    throw new Error(`Reload Runtimes observed ${JSON.stringify(messages)} with catalog ${JSON.stringify(catalog)}`);
   }
 
   async locals() {

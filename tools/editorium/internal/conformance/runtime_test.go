@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"context"
+	"io"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,7 +26,18 @@ func TestRuntimeCaseSelection(t *testing.T) {
 			t.Errorf("missing case or contract %q", id)
 		}
 	}
-	if len(ids) != len(want)+1 || len(Select("runtime.config-change")) != 2 || Matches("runtime.retry") {
+	wantTransitions := []string{
+		"runtime.config-change", "runtime.config-change.contents", "runtime.config-change.contents.run-first",
+		"runtime.config-change.contents.idle.run-first", "runtime.config-change.contents.idle.debug-first",
+	}
+	var transitions []string
+	for _, c := range Select("runtime.config-change") {
+		transitions = append(transitions, c.ID)
+		if !slices.Equal(c.contracts, []string{"runtime.config-change", "runtime.reload"}) {
+			t.Errorf("transition %q reports contracts %v", c.ID, c.contracts)
+		}
+	}
+	if len(ids) != len(want)+len(wantTransitions)-1 || !slices.Equal(transitions, wantTransitions) || Matches("runtime.retry") {
 		t.Fatalf("unexpected selection %v; retry requires a real discovery fault", ids)
 	}
 }
@@ -48,11 +60,6 @@ func TestRuntimeExpectations(t *testing.T) {
 		actual.Outcome = "cancelled"
 		if _, err := checkRuntimeResult(actual, "App", "wire", `"A"`); err == nil {
 			t.Fatal("accepted cancellation of admitted work")
-		}
-		for _, event := range []wireEvent{{Event: "connected", ID: 1}, {Event: "connected", ID: 2}} {
-			if err := checkApplicationBinding([]wireEvent{event}, 0, "B"); err == nil {
-				t.Fatal("accepted a binding on the wrong application")
-			}
 		}
 	})
 	t.Run("ownership", func(t *testing.T) {
@@ -82,17 +89,6 @@ func TestRuntimeExpectations(t *testing.T) {
 			t.Fatalf("missing release was accepted: %v", err)
 		}
 	})
-	t.Run("replay", func(t *testing.T) {
-		source := filepath.Join("workspace", "new.fql")
-		events := []wireEvent{{Event: "connected", ID: 1}, {Event: "compile", ID: 1, Token: source},
-			{Event: "runSession", ID: 1, Token: "new"}, {Event: "runInvoked", ID: 1}}
-		if err := checkReplay(events, source, "new", 1); err != nil {
-			t.Fatal(err)
-		}
-		if err := checkReplay(append(events, wireEvent{Event: "runSession", ID: 2, Token: "old"}), source, "new", 1); err == nil {
-			t.Fatal("accepted replay alongside the recovered operation")
-		}
-	})
 	t.Run("cleanup diagnostics are scoped to direct host loss", func(t *testing.T) {
 		events := []message{{Event: "execution.cleanup", Session: "run-1", Data: []byte(`{"raw":"Cleanup failed for held.fql"}`)}}
 		lost := &executionEvidence{ID: "run-1"}
@@ -103,6 +99,63 @@ func TestRuntimeExpectations(t *testing.T) {
 		events[0].Session = replacement.ID
 		if err := collectRuntimeCleanup(events, []*executionEvidence{replacement}, lost.ID); err == nil {
 			t.Fatal("accepted cleanup failure on the replacement Run")
+		}
+	})
+}
+
+func TestRuntimeCompleteWireHistory(t *testing.T) {
+	source := filepath.Join("workspace", "new.fql")
+	binding := runtimeBinding{id: 2, operation: "run-2", source: source, runToken: "new"}
+	operation := []wireEvent{{Event: "connected", ID: 2}, {Event: "compile", ID: 2, Token: source},
+		{Event: "runSession", ID: 2, Token: "new"}, {Event: "runInvoked", ID: 2}}
+	t.Run("late event after a rejected launch", func(t *testing.T) {
+		history := newHistory[wireEvent]()
+		if err := checkApplicationHistory("replacement", history.snapshot(), nil); err != nil {
+			t.Fatalf("empty snapshot: %v", err)
+		}
+		if err := history.add(wireEvent{Event: "connected", ID: 1}); err != nil {
+			t.Fatal(err)
+		}
+		history.end(io.EOF)
+		if err := checkApplicationHistory("replacement", history.snapshot(), nil); err == nil ||
+			!strings.Contains(err.Error(), "unexpected binding") {
+			t.Fatalf("accepted the delayed rejected-launch binding: %v", err)
+		}
+	})
+	t.Run("wrong application", func(t *testing.T) {
+		if err := checkApplicationHistory("wrong", operation, nil); err == nil || !strings.Contains(err.Error(), "wrong") {
+			t.Fatalf("accepted an operation on the wrong application: %v", err)
+		}
+	})
+	t.Run("replacement replay", func(t *testing.T) {
+		for _, extra := range []wireEvent{{Event: "runInvoked", ID: 2}, {Event: "connected", ID: 3}} {
+			if err := checkApplicationHistory("replacement", append(slices.Clone(operation), extra), []runtimeBinding{binding}); err == nil {
+				t.Fatalf("accepted replay alongside the recovered operation: %+v", extra)
+			}
+		}
+	})
+	t.Run("operation before its action cursor", func(t *testing.T) {
+		later := binding
+		later.cursor = 1
+		if err := checkApplicationHistory("replacement", operation, []runtimeBinding{later}); err == nil {
+			t.Fatal("accepted a binding from before the action")
+		}
+	})
+	t.Run("legitimate later operation", func(t *testing.T) {
+		history := newHistory[wireEvent]()
+		if err := history.add(wireEvent{Event: "ready"}); err != nil {
+			t.Fatal(err)
+		}
+		later := binding
+		later.cursor = history.cursor()
+		for _, event := range operation {
+			if err := history.add(event); err != nil {
+				t.Fatal(err)
+			}
+		}
+		history.end(io.EOF)
+		if err := checkApplicationHistory("replacement", history.snapshot(), []runtimeBinding{later}); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

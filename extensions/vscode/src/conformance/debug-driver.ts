@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import { realpath } from 'node:fs/promises';
 import { DebugObserver, type DebugMessage } from '../integration/debug-observer';
 import { FerretdProcesses } from '../integration/ferretd-processes';
+import { observeDebugStart, requireDebugDiagnostic } from './debug-probe';
+import type { RuntimeDiagnostics } from './runtime-diagnostics';
 import { Workbench } from './workbench';
 
 export class DebugDriver {
@@ -9,11 +11,12 @@ export class DebugDriver {
   private breakpoint?: vscode.SourceBreakpoint;
   private observer?: DebugObserver;
   private active?: { session: string; frame: string; generation: number; stop: DebugMessage };
+  private probeSequence = 0;
 
   private subscriptions: vscode.Disposable[] = [];
   constructor(private readonly view: Workbench, private readonly processes: FerretdProcesses,
     private readonly emit: (event: string, session: string, data?: unknown) => void,
-    private readonly runtimeCases = false) {}
+    private readonly diagnostics?: RuntimeDiagnostics) {}
 
   async dispatch(method: string, params: Record<string, unknown>): Promise<unknown> {
     switch (method) {
@@ -26,11 +29,11 @@ export class DebugDriver {
       case 'configure': {
         const config = vscode.workspace.getConfiguration('ferret');
         await config.update('runtime.configPath', params.path, vscode.ConfigurationTarget.Workspace);
-        if (!this.runtimeCases) await vscode.commands.executeCommand('ferret.reloadRuntimes');
+        if (!this.diagnostics) await vscode.commands.executeCommand('ferret.reloadRuntimes');
         return {};
       }
-      case 'discover': return this.runtimeCases ? this.view.runtimeCatalog() : this.view.catalog();
-      case 'runtime.reload': return this.view.reloadRuntimes();
+      case 'discover': return this.diagnostics ? this.view.runtimeCatalog() : this.view.catalog();
+      case 'runtime.reload': return this.view.reloadRuntimes(this.runtimeDiagnostics());
       case 'runtime.processes': {
         const children = (['serve', 'dap'] as const).flatMap(mode =>
           this.processes.starts(mode).map(child => ({ mode, child })));
@@ -135,23 +138,45 @@ export class DebugDriver {
   }
 
   private async probe(id: string, path: string) {
+    const diagnostics = this.runtimeDiagnostics();
+    const name = `${id} [${++this.probeSequence}]`;
     const before = this.processes.starts('dap').length;
-    const observer = new DebugObserver(id);
+    const observer = new DebugObserver(name);
+    let failure: { error: unknown } | undefined;
     try {
-      const started = await Promise.resolve(vscode.debug.startDebugging(undefined, {
-        type: 'ferret', request: 'launch', name: id, program: path,
-      })).catch(() => false);
-      if (!started && this.processes.starts('dap').length === before)
-        return { outcome: 'rejected', diagnostic: await this.view.debugFailure() };
-      const ack = await observer.wait(m => m.command === 'launch');
-      if (ack.success) return { outcome: 'started', runtime: ack.body?.runtimeName };
-      await this.processes.closed(this.processes.starts('dap').slice(before));
-      return { outcome: 'failed', diagnostic: ack.message };
+      const { result: { started, dialogDiagnostic }, messages } = await diagnostics.debug(name, () =>
+        observeDebugStart(() => vscode.debug.startDebugging(undefined, {
+          type: 'ferret', request: 'launch', name, program: path,
+        })));
+      const startupResponse = (m: DebugMessage) => m.type === 'response' &&
+        (m.command === 'launch' || (m.command === 'initialize' && m.success === false));
+      if (observer.count(startupResponse) || started || (observer.session && !dialogDiagnostic)) {
+        const ack = await observer.wait(startupResponse);
+        if (ack.success) return { outcome: 'started', runtime: ack.body?.runtimeName };
+        return { outcome: 'failed', diagnostic: ack.message };
+      }
+      return { outcome: 'rejected', diagnostic: dialogDiagnostic ?? requireDebugDiagnostic(id, messages) };
+    } catch (error) {
+      failure = { error };
+      throw error;
     } finally {
-      await observer.stopIfActive();
-      observer.dispose();
-      await this.processes.closed(this.processes.starts('dap').slice(before));
+      try {
+        try {
+          await observer.stopIfActive();
+        } finally {
+          observer.dispose();
+          await this.processes.closed(this.processes.starts('dap').slice(before));
+        }
+      } catch (error) {
+        if (!failure) throw error;
+        throw new AggregateError([failure.error, error], `${String(failure.error)}. Cleanup failed. ${String(error)}`);
+      }
     }
+  }
+
+  private runtimeDiagnostics(): RuntimeDiagnostics {
+    if (!this.diagnostics) throw new Error('Runtime diagnostics require a runtime conformance case');
+    return this.diagnostics;
   }
 
   async close() {
