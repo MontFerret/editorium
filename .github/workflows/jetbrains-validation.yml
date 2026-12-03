@@ -6,7 +6,7 @@ on:
       profile:
         description: Qualification profile (read-only validation)
         type: choice
-        options: [pr, release]
+        options: [pr, release, language-cleanup]
         default: pr
   workflow_call:
     inputs:
@@ -34,8 +34,40 @@ permissions:
   actions: read
 
 jobs:
+  language-cleanup:
+    if: inputs.profile == 'language-cleanup'
+    runs-on: ubuntu-24.04
+    env:
+      EDITORIUM_GRADLE_OFFLINE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: ./.github/actions/gradle-dependencies
+      - uses: ./.github/actions/go-dependencies
+      - uses: ./.github/actions/ferretd-cache
+      - name: Exercise recognition and project disposal
+        shell: bash
+        run: |
+          status=0
+          for scenario in language.file-recognition language.lifecycle; do
+            xvfb-run -a make test jetbrains SUITE=conformance CASE="$scenario" || status=1
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jetbrains-language-cleanup-${{ github.run_attempt }}
+          path: .dist/conformance/development-*/
+          include-hidden-files: true
+          if-no-files-found: error
+
   conformance-plan:
-    if: inputs.plan-artifact == ''
+    if: inputs.plan-artifact == '' && inputs.profile != 'language-cleanup'
     runs-on: ubuntu-24.04
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
@@ -147,14 +179,6 @@ jobs:
             "${args[@]}"
           fi
 
-      - name: Upload shared conformance evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: conformance-worker-${{ matrix.ID }}-${{ github.run_attempt }}
-          path: .dist/conformance/${{ matrix.ID }}/
-          include-hidden-files: true
-          if-no-files-found: warn
 
       - name: Test conformance runner
         run: go -C tools/editorium test -count=1 ./internal/conformance
@@ -164,9 +188,20 @@ jobs:
         run: go -C tools/editorium test -count=20 -run '^TestWindowsCleanup' ./internal/conformance
 
       - name: Test plugin and pinned daemon
+        shell: bash
         env:
+          WORKER: ${{ matrix.ID }}
           FERRET_TEST_PASSIVE_HOST_LOSS: ${{ (inputs.strict-qualification || inputs.profile == 'release') && '1' || '0' }}
-        run: make test jetbrains SUITE=native
+        run: go -C tools/editorium run . conformance native --editor jetbrains --plan "$GITHUB_WORKSPACE/.dist/conformance/plan/plan.json" --worker "$WORKER" --out "$GITHUB_WORKSPACE/.dist/conformance/$WORKER"
+
+      - name: Upload shared conformance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-worker-${{ matrix.ID }}-${{ github.run_attempt }}
+          path: .dist/conformance/${{ matrix.ID }}/
+          include-hidden-files: true
+          if-no-files-found: warn
 
       - name: Preserve test reports
         if: failure()
@@ -176,7 +211,7 @@ jobs:
           path: extensions/jetbrains/build/reports/tests/
 
   package:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || inputs.profile == 'release'
+    if: inputs.profile != 'language-cleanup' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || inputs.profile == 'release' || inputs.plan-artifact != '')
     name: Build, verify, and package
     env:
       JETBRAINS_RELEASE_COMMIT: ${{ inputs.commit }}
@@ -306,3 +341,4 @@ jobs:
       commit: ${{ inputs.commit || github.sha }}
       plan-artifact: ${{ needs.conformance-plan.outputs.artifact }}
       report-name: jetbrains
+      profile: ${{ inputs.strict-qualification && 'release' || inputs.profile || 'pr' }}

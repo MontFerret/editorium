@@ -701,7 +701,10 @@ Editorium validation runs each affected integration's native and required
 shared conformance suites separately on Linux, macOS, and Windows. The Go
 planner selects affected integrations, scenario scope, and expected results.
 Versioned runners and disabled matrix fail-fast preserve sibling evidence.
-Shared conformance is in observation for both editors. CI must also build, lint, package, and verify each extension's
+Shared conformance is in observation for both editors. The native suites emit
+named results for the two accepted coverage gaps. Use the [admission procedure](architecture/conformance-testing.md#approval-and-rollout)
+for focused Linux verification, full hosted dispatch and candidate replay.
+CI must also build, lint, package, and verify each extension's
 distributable. Each integration owns the additional checks for its editor and
 package format.
 

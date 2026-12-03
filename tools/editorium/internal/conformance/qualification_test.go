@@ -13,7 +13,7 @@ func TestQualificationPolicyAndExpectedCells(t *testing.T) {
 	standard := Policy{Default: Required, Requirements: map[string]Requirement{
 		"language.signature": Optional, "language.document-symbols": Optional,
 	}}
-	synthetic := Policy{Default: Inapplicable, Requirements: map[string]Requirement{
+	synthetic := Policy{Default: Inapplicable, DefaultReason: "Language-only test adapter", Requirements: map[string]Requirement{
 		"language.file-recognition": Required, "language.completion": Required,
 		"language.diagnostics": Required, "language.document-sync": Required, "language.format": Required,
 		"debugger.cancel-inspection": Planned,
@@ -83,9 +83,9 @@ func TestQualificationEvidenceOutcomes(t *testing.T) {
 		outcome Outcome
 	}{
 		{"complete", nil, true, Passed},
-		{"missing", func(_ *result, fs fstest.MapFS) { delete(fs, "attempt/result.json") }, false, NotExecuted},
+		{"missing", func(_ *result, fs fstest.MapFS) { delete(fs, "attempt/result.json") }, false, MissingEvidence},
 		{"duplicate", func(r *result, fs fstest.MapFS) { fs["other/result.json"] = evidenceJSON(t, *r) }, false, Passed},
-		{"unexpected", func(r *result, _ fstest.MapFS) { r.Case = "language.hover" }, false, NotExecuted},
+		{"unexpected", func(r *result, _ fstest.MapFS) { r.Case = "language.hover" }, false, MissingEvidence},
 		{"wrong revision", func(r *result, _ fstest.MapFS) { r.Revision = "other" }, false, Failed},
 		{"wrong daemon", func(r *result, _ fstest.MapFS) { r.DaemonVersion = "other" }, false, Failed},
 		{"wrong digest", func(r *result, _ fstest.MapFS) { r.DaemonDigest = strings.Repeat("b", 64) }, false, Failed},
@@ -107,16 +107,17 @@ func TestQualificationEvidenceOutcomes(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			record := testPassingResult(plan, scenario)
 			files := fstest.MapFS{
-				"attempt/result.json": {}, "attempt/editor.log": {}, "attempt/bridge.log": {Data: []byte("> 1 shutdown\n< {\"id\":1,\"result\":{}}\n")},
+				"attempt/result.json": {}, "attempt/editor.log": {}, "attempt/bridge.log": {Data: languageFormatTrace()},
 				"worker.json": evidenceJSON(t, WorkerRecord{Run: plan.Run, Worker: "worker", Status: "complete"}),
 			}
+			addNativeFixture(t, plan, files)
 			if test.change != nil {
 				test.change(&record, files)
 			}
 			if _, present := files["attempt/result.json"]; present {
 				files["attempt/result.json"] = evidenceJSON(t, record)
 			}
-			report, err := Aggregate(plan, files, Select(""), true)
+			report, err := Aggregate(plan, files, Select(""), true, testHostedJob())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -131,7 +132,7 @@ func TestQualificationGapsAndObservation(t *testing.T) {
 	plan := testQualificationPlan(Release)
 	contract := "runtime.retry"
 	policy := Policy{Default: Optional, Requirements: map[string]Requirement{"language.format": Required, contract: Required},
-		Exceptions: []Exception{{Contract: contract, Editor: "editor", Version: "profile", Platform: "linux/amd64", Reason: "documented limitation", Evidence: "native coverage", Reconsider: "shared observation"}},
+		Exceptions: []Exception{{Contract: contract, Editor: "editor", Version: "profile", Platform: "linux/amd64", Test: NativeTest{"unit.json", "catalog", "retry"}, Reason: "documented limitation", Evidence: "native coverage", Reconsider: "shared observation"}},
 	}
 	plan, err := GeneratePlan(plan, map[string]Policy{"editor": policy}, Select(""))
 	if err != nil {
@@ -139,24 +140,33 @@ func TestQualificationGapsAndObservation(t *testing.T) {
 	}
 	result := testPassingResult(plan, Select("language.format")[0])
 	files := fstest.MapFS{
-		"attempt/result.json": evidenceJSON(t, result), "attempt/editor.log": {}, "attempt/bridge.log": {Data: []byte("> 1 shutdown\n< {\"id\":1,\"result\":{}}\n")},
+		"attempt/result.json": evidenceJSON(t, result), "attempt/editor.log": {}, "attempt/bridge.log": {Data: languageFormatTrace()},
 		"worker.json": evidenceJSON(t, WorkerRecord{Run: plan.Run, Worker: "worker", Status: "complete"}),
 	}
-	report, err := Aggregate(plan, files, Select(""), true)
+	report, err := Aggregate(plan, files, Select(""), true, testHostedJob())
+	if err != nil || report.Qualified || report.GatePassed {
+		t.Fatalf("gap qualified without native evidence: %+v %v", report, err)
+	}
+	addNativeFixture(t, plan, files)
+	report, err = Aggregate(plan, files, Select(""), true, testHostedJob())
 	if err != nil || !report.GatePassed || !report.Qualified {
 		t.Fatalf("approved gap did not qualify: %+v, %v", report.Problems, err)
 	}
 	delete(files, "attempt/result.json")
-	report, err = Aggregate(plan, files, Select(""), false)
+	report, err = Aggregate(plan, files, Select(""), false, testHostedJob())
 	if err != nil || !report.GatePassed || report.Qualified {
 		t.Fatalf("observation incorrectly gated or qualified missing case: %+v, %v", report.Problems, err)
 	}
 }
 
 func testQualificationPlan(profile Profile) Plan {
-	return Plan{Run: "run", Revision: "revision", Protocol: "protocol", DaemonVersion: "1.0.0", Profile: profile,
-		Workers: []Worker{{ID: "worker", Editor: "editor", EditorProfile: "profile", ExpectedVersion: "version", Platform: "linux/amd64", DaemonArtifact: "archive", DaemonDigest: strings.Repeat("a", 64)}},
+	return Plan{Run: "101-1", Revision: "revision", Protocol: "protocol", DaemonVersion: "1.0.0", Profile: profile,
+		Workers: []Worker{{ID: "worker", JobName: "Test (ubuntu-24.04)", Editor: "editor", EditorProfile: "profile", ExpectedVersion: "version", Platform: "linux/amd64", DaemonArtifact: "archive", DaemonDigest: strings.Repeat("a", 64)}},
 	}
+}
+
+func testHostedJob() HostedJob {
+	return HostedJob{RunID: 101, RunAttempt: 1, Name: "editor / Test (ubuntu-24.04)", Status: "completed", Conclusion: "success"}
 }
 
 func testPassingResult(plan Plan, scenario Case) result {
@@ -183,7 +193,6 @@ func evidenceJSON(t *testing.T, value any) *fstest.MapFile {
 func TestQualificationOptionalFailureAndCancelledWorker(t *testing.T) {
 	plan := testQualificationPlan(PullRequest)
 	plan.SchemaVersion = SchemaVersion
-	plan.Workers[0].JobName = "Test (ubuntu-24.04)"
 	plan.Cells = []Cell{{Worker: "worker", Case: "language.format", Requirement: Optional, Execute: true}}
 	record := testPassingResult(plan, Select("language.format")[0])
 	record.Outcome, record.Error, record.FailurePhase = "failed", "optional behavior failed", "scenario"
@@ -191,19 +200,22 @@ func TestQualificationOptionalFailureAndCancelledWorker(t *testing.T) {
 		"attempt/result.json": evidenceJSON(t, record),
 		"worker.json":         evidenceJSON(t, WorkerRecord{Run: plan.Run, Worker: "worker", Status: "complete"}),
 	}
-	report, err := Aggregate(plan, files, Select(""), true)
+	addNativeFixture(t, plan, files)
+	report, err := Aggregate(plan, files, Select(""), true, testHostedJob())
 	if err != nil || !report.GatePassed || report.Cells[0].Outcome != Failed {
 		t.Fatalf("optional behavior incorrectly gated: %v, %v", report.Problems, err)
 	}
 	plan.Cells[0].Requirement = Required
-	report, err = Aggregate(plan, fstest.MapFS{}, Select(""), true, HostedJob{Name: "vscode / Test (ubuntu-24.04)", Status: "completed", Conclusion: "cancelled"})
-	if err != nil || report.GatePassed || report.Workers[0].Status != "cancelled" || report.Cells[0].Outcome != NotExecuted {
+	job := testHostedJob()
+	job.Conclusion = "cancelled"
+	report, err = Aggregate(plan, fstest.MapFS{}, Select(""), true, job)
+	if err != nil || report.GatePassed || report.Workers[0].Status != "cancelled" || report.Cells[0].Outcome != MissingEvidence {
 		t.Fatalf("cancelled worker misclassified: %v, %v", report.Workers, err)
 	}
 }
 
 func TestLimitedDiscoveryProfile(t *testing.T) {
-	policy := Policy{Default: Inapplicable, Requirements: map[string]Requirement{"runtime.discover": Required, "debugger.breakpoint": Planned}}
+	policy := Policy{Default: Inapplicable, DefaultReason: "Language-only test adapter", Requirements: map[string]Requirement{"runtime.discover": Required, "debugger.breakpoint": Planned}}
 	registry := Select("")
 	plan, err := GeneratePlan(testQualificationPlan(PullRequest), map[string]Policy{"editor": policy}, registry)
 	if err != nil {
@@ -251,7 +263,7 @@ func TestWireApplicationEvidence(t *testing.T) {
 			scenario := Select("runtime.discover")[0]
 			r := testPassingResult(testQualificationPlan(Development), scenario)
 			r.Runtime = &runtimeEvidence{Catalogs: []runtimeCatalog{{Default: "App"}}}
-			files := fstest.MapFS{"editor.log": {}, "bridge.log": {Data: []byte("> 1 shutdown\n< {\"id\":1,\"result\":{}}\n")}}
+			files := fstest.MapFS{"editor.log": {}, "bridge.log": {Data: languageFormatTrace()}}
 			for i, name := range []string{"A", "B"} {
 				app := &runtimeApplicationEvidence{Name: name, Endpoint: "loopback-" + name, PID: i + 1, Events: []wireEvent{{Event: "ready"}}}
 				r.Runtime.Applications = append(r.Runtime.Applications, app)
@@ -273,9 +285,9 @@ func TestRequiredLocalGaps(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		plan := testQualificationPlan(Development)
 		plan.RequiredOnly = true
-		policy := Policy{Default: Inapplicable, Requirements: map[string]Requirement{"language.format": Required, "runtime.retry": Required}}
+		policy := Policy{Default: Inapplicable, DefaultReason: "Language-only test adapter", Requirements: map[string]Requirement{"language.format": Required, "runtime.retry": Required}}
 		if accepted {
-			policy.Exceptions = []Exception{{Contract: "runtime.retry", Editor: "editor", Version: "profile", Platform: "linux/amd64", Reason: "documented gap", Evidence: "native test", Reconsider: "shared retry"}}
+			policy.Exceptions = []Exception{{Contract: "runtime.retry", Editor: "editor", Version: "profile", Platform: "linux/amd64", Test: NativeTest{"unit.json", "catalog", "retry"}, Reason: "documented gap", Evidence: "native test", Reconsider: "shared retry"}}
 		}
 		plan, err := GeneratePlan(plan, map[string]Policy{"editor": policy}, Select(""))
 		if err != nil {
@@ -283,9 +295,10 @@ func TestRequiredLocalGaps(t *testing.T) {
 		}
 		files := fstest.MapFS{
 			"attempt/result.json": evidenceJSON(t, testPassingResult(plan, Select("language.format")[0])),
-			"attempt/editor.log":  {}, "attempt/bridge.log": {Data: []byte("> 1 shutdown\n< {\"id\":1,\"result\":{}}\n")},
+			"attempt/editor.log":  {}, "attempt/bridge.log": {Data: languageFormatTrace()},
 			"worker.json": evidenceJSON(t, WorkerRecord{Run: plan.Run, Worker: "worker", Status: "complete"}),
 		}
+		addNativeFixture(t, plan, files)
 		report, err := Aggregate(plan, files, Select(""), true)
 		if err != nil || report.GatePassed != accepted {
 			t.Fatalf("exception %t: gate %t, error %v", accepted, report.GatePassed, err)
@@ -341,4 +354,27 @@ func TestHostLossRequiresDistinctReplacement(t *testing.T) {
 	if err := validateApplicationEvidence(files, scenario, apps[:2], cleanup); err == nil || !strings.Contains(err.Error(), "required Wire application replacement") {
 		t.Fatalf("accepted missing recovery fixture: %v", err)
 	}
+}
+
+func languageFormatTrace() []byte {
+	var trace strings.Builder
+	for i, op := range []string{"document.open", "document.edit", "document.read", "document.save", "format", "diagnostics", "shutdown"} {
+		result := `{"handle":"1","uri":"file:///file","path":"/file","revision":"1","language":"Ferret","diagnostics":[]}`
+		if op == "shutdown" {
+			result = "{}"
+		}
+		fmt.Fprintf(&trace, "> %d %s\n< {\"id\":%d,\"result\":%s}\n", i+1, op, i+1, result)
+	}
+	return []byte(trace.String())
+}
+
+func addNativeFixture(t *testing.T, plan Plan, files fstest.MapFS) {
+	t.Helper()
+	data := []byte(`{"stats":{"tests":1,"passes":1},"tests":[{"fullTitle":"catalog retry","currentRetry":0}],"passes":[{"fullTitle":"catalog retry","currentRetry":0}]}`)
+	files["unit.json"] = &fstest.MapFile{Data: data}
+	digests, err := NativeReportDigests(files, plan, plan.Workers[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["native.json"] = evidenceJSON(t, NativeRecord{Profile: plan.Profile, SchemaVersion: SchemaVersion, Run: plan.Run, Revision: plan.Revision, Protocol: plan.Protocol, DaemonVersion: plan.DaemonVersion, Worker: plan.Workers[0], Outcome: Passed, ObservedDaemonDigest: plan.Workers[0].DaemonDigest, Reports: digests})
 }

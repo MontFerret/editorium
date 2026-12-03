@@ -56,6 +56,10 @@ func runJetBrainsOperation(ctx context.Context, root, operation string) error {
 }
 
 func testJetBrains(ctx context.Context, root string, environment []string) error {
+	return testJetBrainsCandidate(ctx, root, environment, nil)
+}
+
+func testJetBrainsCandidate(ctx context.Context, root string, environment []string, verify func(acquiredFerretd) error) error {
 	if _, err := syncFerretdProto(ctx, root, false, nil); err != nil {
 		return err
 	}
@@ -69,7 +73,13 @@ func testJetBrains(ctx context.Context, root string, environment []string) error
 		return err
 	}
 
-	if err := runJetBrainsGradle(ctx, root, "test"); err != nil {
+	if verify != nil {
+		if err := verify(prepared); err != nil {
+			return err
+		}
+	}
+
+	if err := runJetBrainsGradleEnvironment(ctx, root, environment, "test"); err != nil {
 		return err
 	}
 

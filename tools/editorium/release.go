@@ -249,14 +249,12 @@ func validateReleaseBuild(ctx context.Context, root, extension string) error {
 		}
 	}
 
-	if err := desc.qualify(ctx, root, desc.testEnvironment); err != nil {
-		return err
-	}
-
 	if len(enforcedConformanceEditors([]string{extension})) != 0 {
-		if err := runLocalConformance(ctx, root, []string{extension}, conformance.Plan{Profile: conformance.Release, Preflight: true}); err != nil {
+		if err := runLocalConformance(ctx, root, []string{extension}, conformance.Plan{Profile: conformance.Release, Preflight: true}, desc.testEnvironment...); err != nil {
 			return err
 		}
+	} else if err := desc.qualify(ctx, root, desc.testEnvironment); err != nil {
+		return err
 	}
 
 	if desc.preparePackage != nil {

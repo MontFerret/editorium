@@ -19,7 +19,7 @@ func summaryMarkdown(report Report) string {
 		fmt.Fprintf(&out, "Scoped evidence (working copy %t, release preflight %t, selection %q).\n\n", plan.WorkingCopy, plan.Preflight, plan.Selection)
 	}
 	fmt.Fprintf(&out, "Required profile satisfied: **%t** · Gate passed: **%t**\n\n", report.Qualified, report.GatePassed)
-	out.WriteString("| Editor | Host | Mode | Passed | Failed | Blocked | Not executed | Unsupported | Not implemented | Accepted gaps |\n| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
+	out.WriteString("| Editor | Host | Mode | Passed | Failed | Blocked | Missing evidence | Not executed | Unsupported | Not implemented | Accepted gaps |\n| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
 	for _, worker := range plan.Workers {
 		counts, exceptions := make(map[Outcome]int), 0
 		for _, row := range report.Cells {
@@ -34,8 +34,8 @@ func summaryMarkdown(report Report) string {
 		if worker.Enforced {
 			mode = "enforced"
 		}
-		fmt.Fprintf(&out, "| %s | %s | %s | %d | %d | %d | %d | %d | %d | %d |\n", worker.Editor, worker.Platform, mode,
-			counts[Passed], counts[Failed], counts[Blocked], counts[NotExecuted], counts[Unsupported], counts[NotImplemented], exceptions)
+		fmt.Fprintf(&out, "| %s | %s | %s | %d | %d | %d | %d | %d | %d | %d | %d |\n", worker.Editor, worker.Platform, mode,
+			counts[Passed], counts[Failed], counts[Blocked], counts[MissingEvidence], counts[NotExecuted], counts[Unsupported], counts[NotImplemented], exceptions)
 	}
 	for _, worker := range report.Workers {
 		var initialization, execution, cleanup int64
@@ -61,9 +61,21 @@ func summaryMarkdown(report Report) string {
 		fmt.Fprintf(&out, "\n- Worker `%s`: %s. Setup %d ms (daemon %d ms, editor build %d ms, Wire build %d ms). Case initialization %d ms, execution %d ms, cleanup %d ms. %s %s\n",
 			worker.Worker, worker.Status, worker.SetupMS, worker.DaemonMS, worker.EditorBuildMS, worker.WireBuildMS, initialization, execution, cleanup,
 			strings.Join(caches, ", "), markdownCell(worker.Detail))
+		if plan.NeedsNative() {
+			status := string(MissingEvidence)
+			if worker.Native != nil {
+				status = string(worker.Native.Outcome) + " " + worker.Native.Detail
+			}
+			fmt.Fprintf(&out, "  Native suite: %s.\n", markdownCell(status))
+		}
 		if gradle := worker.GradleDependencies; gradle != nil {
 			fmt.Fprintf(&out, "  Gradle preparation %d ms (modules %s, SDK %s, wrapper %s, online resolution %t).\n",
 				gradle.PreparationMS, markdownCell(gradle.Modules), markdownCell(gradle.SDK), markdownCell(gradle.Wrapper), gradle.Online)
+		}
+	}
+	for _, row := range report.Cells {
+		if row.Cell.Execute && row.Outcome != Passed || row.NativeOutcome != "" && row.NativeOutcome != Passed {
+			fmt.Fprintf(&out, "\n- %s %s%s: %s (%s)\n", row.Worker, row.Case, row.Contract, markdownCell(row.Reason), markdownCell(row.ResultPath))
 		}
 	}
 	for _, problem := range report.Problems {
@@ -75,7 +87,11 @@ func summaryMarkdown(report Report) string {
 func coverageMarkdown(report Report) string {
 	var out strings.Builder
 	out.WriteString("# Behavioral coverage\n\nNative coverage references are documented in the [behavioral inventory](https://github.com/MontFerret/editorium/blob/" + report.Plan.Revision + "/" + inventory + "#behavioral-coverage-inventory).\n\n")
-	out.WriteString("| Contract | Shared coverage | Scenario and exercised aspects | Complementary coverage or gap |\n| --- | --- | --- | --- |\n")
+	out.WriteString("| Contract |")
+	for _, editor := range report.Plan.Editors {
+		fmt.Fprintf(&out, " %s |", editor)
+	}
+	out.WriteString(" Shared coverage | Scenario and exercised aspects | Complementary coverage or gap |\n| --- |" + strings.Repeat(" --- |", len(report.Plan.Editors)) + " --- | --- | --- |\n")
 	for _, row := range report.Coverage {
 		var scenarios, native []string
 		for id, aspects := range row.Scenarios {
@@ -93,7 +109,18 @@ func coverageMarkdown(report Report) string {
 		if row.Gap != "" {
 			native = append(native, row.Gap)
 		}
-		fmt.Fprintf(&out, "| %s | %s | %s | %s |\n", row.ID, row.Status, markdownCell(strings.Join(scenarios, "; ")), markdownCell(strings.Join(native, "; ")))
+		fmt.Fprintf(&out, "| %s |", row.ID)
+		for _, editor := range report.Plan.Editors {
+			policy := string(report.Plan.Contracts[editor][row.ID])
+			for _, cell := range report.Cells {
+				if cell.Exception != nil && cell.Exception.Editor == editor && cell.Contract == row.ID {
+					policy = string(AcceptedGap)
+					break
+				}
+			}
+			fmt.Fprintf(&out, " %s |", policy)
+		}
+		fmt.Fprintf(&out, " %s | %s | %s |\n", row.Status, markdownCell(strings.Join(scenarios, "; ")), markdownCell(strings.Join(native, "; ")))
 	}
 	return out.String()
 }
@@ -108,7 +135,7 @@ func conformanceMarkdown(report Report) string {
 		}
 		detail := row.Reason
 		if row.Exception != nil {
-			detail = strings.Join([]string{detail, "Accepted gap for " + row.Exception.Version, row.Exception.Reason, row.Exception.Evidence, "Retire when " + row.Exception.Reconsider}, ". ")
+			detail = strings.Join([]string{detail, "Native " + string(row.NativeOutcome) + " " + row.Exception.Test.Suite + " " + row.Exception.Test.Name, "Accepted gap for " + row.Exception.Version, row.Exception.Reason, row.Exception.Evidence, "Retire when " + row.Exception.Reconsider}, ". ")
 		}
 		evidence := row.ResultPath
 		if row.Attempt != nil {

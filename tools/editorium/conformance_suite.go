@@ -23,7 +23,7 @@ func runConformanceSuite(ctx context.Context, root string, editors []string) err
 	return runLocalConformance(ctx, root, editors, conformance.Plan{Profile: conformance.Development, Selection: selection})
 }
 
-func runLocalConformance(ctx context.Context, root string, editors []string, plan conformance.Plan) error {
+func runLocalConformance(ctx context.Context, root string, editors []string, plan conformance.Plan, nativeEnv ...string) error {
 	plan, err := buildConformancePlan(ctx, root, editors, plan)
 	if err != nil {
 		return err
@@ -44,9 +44,13 @@ func runLocalConformance(ctx context.Context, root string, editors []string, pla
 		return err
 	}
 	for _, worker := range plan.Workers {
-		err = errors.Join(err, runConformanceWorker(ctx, root, plan, worker.ID, filepath.Join(results, worker.ID)))
+		directory := filepath.Join(results, worker.ID)
+		err = errors.Join(err, runConformanceWorker(ctx, root, plan, worker.ID, directory))
+		if plan.NeedsNative() {
+			err = errors.Join(err, runConformanceNative(ctx, root, plan, worker.ID, directory, nativeEnv))
+		}
 	}
-	return errors.Join(err, reportConformance(context.WithoutCancel(ctx), root, plan, results, filepath.Join(directory, "report"), true))
+	return errors.Join(err, reportConformance(context.WithoutCancel(ctx), root, plan, results, filepath.Join(directory, "report"), true, false))
 }
 
 func enforcedConformanceEditors(editors []string) []string {

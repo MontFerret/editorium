@@ -21,6 +21,11 @@
     <depends>com.intellij.modules.lsp</depends>
     <depends>com.intellij.modules.xdebugger</depends>
 
+    <applicationListeners>
+        <listener class="org.ferretlang.jetbrains.lsp.FerretLspProjectCloseListener"
+            topic="com.intellij.openapi.project.ProjectCloseListener" />
+    </applicationListeners>
+
     <extensions defaultExtensionNs="com.intellij">
         <projectConfigurable parentId="language" id="org.ferretlang.jetbrains.runtime" displayName="Ferret"
             instance="org.ferretlang.jetbrains.runtime.FerretRuntimeConfigurable" />

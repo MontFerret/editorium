@@ -2,22 +2,24 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/MontFerret/editorium/tools/editorium/internal/conformance"
 )
 
 func runConformanceCommand(ctx context.Context, root string, args []string) error {
 	if len(args) == 0 {
-		return usageError("conformance requires plan, run, or report")
+		return usageError("conformance requires plan, run, native, or report")
 	}
 	flags := flag.NewFlagSet("conformance "+args[0], flag.ContinueOnError)
 	switch args[0] {
 	case "plan":
-		profile := flags.String("profile", string(conformance.Development), "development, pr, or release")
+		profile := flags.String("profile", string(conformance.Development), "development, pr, admission, or release")
 		editor := flags.String("editor", "", "select one integration")
 		selection := flags.String("case", "", "select a scenario ID or domain for development")
 		changedSince := flags.String("changed-since", "", "select affected integrations since this Git revision")
@@ -26,7 +28,7 @@ func runConformanceCommand(ctx context.Context, root string, args []string) erro
 		if err := parseQualificationFlags(flags, args[1:]); err != nil {
 			return err
 		}
-		if *profile != string(conformance.Development) && *profile != string(conformance.PullRequest) && *profile != string(conformance.Release) {
+		if *profile != string(conformance.Development) && *profile != string(conformance.PullRequest) && *profile != string(conformance.Release) && *profile != string(conformance.Admission) {
 			return fmt.Errorf("unknown qualification profile %q", *profile)
 		}
 		if *selection != "" && (*profile != string(conformance.Development) || !conformance.Matches(*selection)) {
@@ -63,14 +65,23 @@ func runConformanceCommand(ctx context.Context, root string, args []string) erro
 			return emitConformanceMatrices(plan)
 		}
 		return nil
-	case "run", "report":
+	case "run", "native", "report":
 		manifest := flags.String("plan", "", "expected qualification manifest")
 		out := flags.String("out", "", "output directory")
-		var worker, results, jobPath *string
+		var worker, results, jobPath, scope, profile, base *string
+		var nativeEditor *string
+		if args[0] == "native" {
+			nativeEditor = flags.String("editor", "", "editor owning the mandatory native suite")
+		}
 		var strict *bool
-		if args[0] == "run" {
+		var incomplete *bool
+		if args[0] != "report" {
 			worker = flags.String("worker", "", "expected worker ID")
 		} else {
+			incomplete = flags.Bool("incomplete-download", false, "worker artifact download was incomplete")
+			scope = flags.String("expect-scope", "", "expected CI scope (editorium or one editor)")
+			profile = flags.String("expect-profile", "", "expected CI profile")
+			base = flags.String("base", "", "change base for the PR dispatcher")
 			results = flags.String("results", "", "directory containing evidence")
 			jobPath = flags.String("jobs", "", "GitHub jobs JSON lines for this run attempt")
 			strict = flags.Bool("require-pass", false, "enforce all required results during observation")
@@ -78,16 +89,34 @@ func runConformanceCommand(ctx context.Context, root string, args []string) erro
 		if err := parseQualificationFlags(flags, args[1:]); err != nil {
 			return err
 		}
-		plan, err := readQualificationPlan(*manifest)
+		destination, err := qualificationPath(*out)
 		if err != nil {
 			return err
 		}
-		destination, err := qualificationPath(*out)
+		plan, err := readQualificationPlan(*manifest)
+		if nativeEditor != nil {
+			adapter, ok := conformanceAdapter(*nativeEditor)
+			if !ok {
+				return fmt.Errorf("unknown native editor %q", *nativeEditor)
+			}
+			if w, ok := plan.Worker(*worker); !ok || w.Editor != adapter.Name {
+				err = errors.Join(err, fmt.Errorf("plan does not name native editor %s for %s", adapter.Name, *worker))
+			}
+			if err != nil {
+				return nativeWithoutEvidence(ctx, root, adapter, nil, err)
+			}
+			return runConformanceNative(ctx, root, plan, *worker, destination, nil)
+		}
 		if err != nil {
 			return err
 		}
 		if worker != nil {
 			return runConformanceWorker(ctx, root, plan, *worker, destination)
+		}
+		if *scope != "" || *profile != "" {
+			if err := validateReportScope(ctx, root, plan, *scope, *profile, *base); err != nil {
+				return err
+			}
 		}
 		evidence, err := qualificationPath(*results)
 		if err != nil {
@@ -97,7 +126,7 @@ func runConformanceCommand(ctx context.Context, root string, args []string) erro
 		if err != nil {
 			return err
 		}
-		return reportConformance(ctx, root, plan, evidence, destination, *strict, jobs...)
+		return reportConformance(ctx, root, plan, evidence, destination, *strict || plan.Profile == conformance.Admission, *incomplete, jobs...)
 	default:
 		return usageError(fmt.Sprintf("unknown conformance operation %q", args[0]))
 	}
@@ -113,7 +142,7 @@ func parseQualificationFlags(flags *flag.FlagSet, arguments []string) error {
 	return nil
 }
 
-func reportConformance(ctx context.Context, root string, plan conformance.Plan, evidence, output string, strict bool, jobs ...conformance.HostedJob) error {
+func reportConformance(ctx context.Context, root string, plan conformance.Plan, evidence, output string, strict, incomplete bool, jobs ...conformance.HostedJob) error {
 	if err := validateConformancePlanInputs(ctx, root, plan); err != nil {
 		return err
 	}
@@ -126,6 +155,13 @@ func reportConformance(ctx context.Context, root string, plan conformance.Plan, 
 	if err != nil {
 		return err
 	}
+	if incomplete && !plan.NoChanges {
+		report.Qualified = false
+		report.Problems = append(report.Problems, "Worker artifact download was incomplete")
+		if strict || slices.ContainsFunc(plan.Workers, func(w conformance.Worker) bool { return w.Enforced }) {
+			report.GatePassed = false
+		}
+	}
 	if err := conformance.AttachNativeEvidence(root, &report); err != nil {
 		return err
 	}
@@ -135,6 +171,33 @@ func reportConformance(ctx context.Context, root string, plan conformance.Plan, 
 	fmt.Println("Conformance report:", filepath.Join(output, "summary.md"))
 	if !report.GatePassed {
 		return fmt.Errorf("conformance qualification is unsatisfied")
+	}
+	return nil
+}
+
+func validateReportScope(ctx context.Context, root string, plan conformance.Plan, scope, profile, base string) error {
+	if string(plan.Profile) != profile || plan.Preflight || plan.WorkingCopy {
+		return fmt.Errorf("expected hosted %s qualification", profile)
+	}
+	var editors []string
+	switch scope {
+	case "editorium":
+		switch plan.Profile {
+		case conformance.Admission:
+			editors = extensionNames()
+		case conformance.PullRequest:
+			editors = affectedConformanceEditors(ctx, root, base)
+		default:
+			return fmt.Errorf("invalid combined qualification profile %q", profile)
+		}
+	default:
+		editors = []string{scope}
+		if err := validateExtensions(editors); err != nil {
+			return err
+		}
+	}
+	if !slices.Equal(editors, plan.Editors) || plan.NoChanges != (len(editors) == 0) {
+		return fmt.Errorf("expected editors %v, received %v", editors, plan.Editors)
 	}
 	return nil
 }

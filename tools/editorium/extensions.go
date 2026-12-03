@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/MontFerret/editorium/tools/editorium/internal/conformance"
@@ -63,7 +64,14 @@ func runExtensions(ctx context.Context, root, operation string, names []string) 
 		return runConformanceSuite(ctx, root, names)
 	}
 
+	var enforced []string
+	if operation == "test" && suite == "" {
+		enforced = enforcedConformanceEditors(names)
+	}
 	for _, name := range names {
+		if slices.Contains(enforced, name) {
+			continue
+		}
 		fmt.Printf("Running %s for extension %q\n", operation, name)
 		integration, _ := conformanceAdapter(name)
 		if integration.Native == nil {
@@ -74,10 +82,8 @@ func runExtensions(ctx context.Context, root, operation string, names []string) 
 		}
 	}
 
-	if operation == "test" && suite == "" {
-		if editors := enforcedConformanceEditors(names); len(editors) != 0 {
-			return runLocalConformance(ctx, root, editors, conformance.Plan{Profile: conformance.Development, RequiredOnly: true})
-		}
+	if len(enforced) != 0 {
+		return runLocalConformance(ctx, root, enforced, conformance.Plan{Profile: conformance.Development, RequiredOnly: true})
 	}
 
 	if operation == "clean" && unscoped {

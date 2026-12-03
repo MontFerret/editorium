@@ -35,7 +35,7 @@ func TestNativeAndRequiredConformanceDispatch(t *testing.T) {
 		Profile: func(string) (string, string, error) { return "profile", "version", nil },
 		Policy: func() conformance.Policy {
 			return conformance.Policy{
-				Default:      conformance.Inapplicable,
+				Default: conformance.Inapplicable, DefaultReason: "Synthetic adapter",
 				Requirements: map[string]conformance.Requirement{"language.format": conformance.Required, "language.completion": conformance.Optional},
 			}
 		},

@@ -19,6 +19,7 @@ import (
 var commitHash = regexp.MustCompile("^[0-9a-f]{40}$")
 
 func buildConformancePlan(ctx context.Context, root string, editors []string, plan conformance.Plan) (conformance.Plan, error) {
+	plan.Editors = slices.Clone(editors)
 	plan.Run = qualificationRunID()
 	if plan.Run == "" {
 		plan.Run = rand.Text()
@@ -70,6 +71,9 @@ func buildConformancePlan(ctx context.Context, root string, editors []string, pl
 		if err != nil {
 			return plan, err
 		}
+		if adapter.Policy == nil {
+			return plan, fmt.Errorf("missing capability declaration for %s", editor)
+		}
 		policies[editor] = adapter.Policy()
 		for _, platform := range platforms {
 			target, err := resolveFerretdTarget(platform.FerretdTargetID)
@@ -80,10 +84,14 @@ func buildConformancePlan(ctx context.Context, root string, editors []string, pl
 				ID:     strings.Join([]string{editor, platform.Platform, platform.Architecture}, "-"),
 				Editor: editor, EditorProfile: hostProfile, ExpectedVersion: version,
 				Platform: platform.Platform + "/" + platform.Architecture, Runner: platform.Runner,
+				NativeSuites:   adapter.NativeSuites,
 				JobName:        adapter.JobLabel + " (" + platform.Runner + ")",
 				DaemonArtifact: target.Artifact, Enforced: adapter.Enforced,
 			})
 		}
+	}
+	if plan.Profile == conformance.Admission && !slices.Equal(editors, extensionNames()) {
+		return plan, fmt.Errorf("admission requires all registered editors")
 	}
 	if !local && len(editors) != 0 {
 		_, checksums, err := fetchFerretdChecksums(ctx, plan.DaemonVersion, nil)
@@ -269,6 +277,12 @@ func validateConformancePlanInputs(ctx context.Context, root string, plan confor
 			return fmt.Errorf("hosted qualification requires the exact clean checkout for %s", plan.Revision)
 		}
 	}
+	if plan.Profile == conformance.Admission && !slices.Equal(plan.Editors, extensionNames()) {
+		return fmt.Errorf("admission requires all registered editors")
+	}
+	if err := validateExtensions(plan.Editors); err != nil {
+		return err
+	}
 	policies := make(map[string]conformance.Policy)
 	for _, worker := range plan.Workers {
 		adapter, ok := conformanceAdapter(worker.Editor)
@@ -279,17 +293,35 @@ func validateConformancePlanInputs(ctx context.Context, root string, plan confor
 		if err != nil {
 			return err
 		}
-		if worker.EditorProfile != profile || worker.ExpectedVersion != editorVersion || worker.Enforced != adapter.Enforced {
+		if worker.EditorProfile != profile || worker.ExpectedVersion != editorVersion || worker.Enforced != adapter.Enforced || !slices.Equal(worker.NativeSuites, adapter.NativeSuites) {
 			return fmt.Errorf("worker %s does not match the registered editor profile", worker.ID)
 		}
+		if worker.JobName != adapter.JobLabel+" ("+worker.Runner+")" {
+			return fmt.Errorf("worker %s does not match the registered job name", worker.ID)
+		}
+		if adapter.Policy == nil {
+			return fmt.Errorf("missing capability declaration for %s", worker.Editor)
+		}
 		policies[worker.Editor] = adapter.Policy()
+	}
+	if len(policies) != len(plan.Editors) {
+		return fmt.Errorf("qualification plan does not contain all selected editors")
+	}
+	for _, editor := range plan.Editors {
+		if _, ok := policies[editor]; !ok {
+			return fmt.Errorf("qualification plan omits selected editor %s", editor)
+		}
 	}
 	if plan.Profile != conformance.Development && !plan.Preflight {
 		for editor := range policies {
 			for _, host := range qualificationHosts() {
 				id := strings.Join([]string{editor, host.Platform, host.Architecture}, "-")
 				worker, ok := plan.Worker(id)
-				if !ok || worker.Platform != host.Platform+"/"+host.Architecture || worker.Runner != host.Runner {
+				target, err := resolveFerretdTarget(host.FerretdTargetID)
+				if err != nil {
+					return err
+				}
+				if !ok || worker.DaemonArtifact != target.Artifact || worker.Platform != host.Platform+"/"+host.Architecture || worker.Runner != host.Runner {
 					return fmt.Errorf("qualification plan is missing its expected worker %s", id)
 				}
 			}
@@ -304,7 +336,7 @@ func validateConformancePlanInputs(ctx context.Context, root string, plan confor
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(regenerated.Cells, originalCells) {
+	if !reflect.DeepEqual(regenerated.Cells, originalCells) || !reflect.DeepEqual(regenerated.Contracts, plan.Contracts) {
 		return fmt.Errorf("qualification manifest cells differ from the registered policy")
 	}
 	return nil

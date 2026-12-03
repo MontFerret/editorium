@@ -30,17 +30,26 @@ func AttachNativeEvidence(root string, report *Report) error {
 		references[match[1]] = target
 	}
 	rows := make(map[string]map[string]string)
+	var editors []string
 	for line := range strings.SplitSeq(string(data), "\n") {
+		if strings.HasPrefix(line, "| Contract and expected observation |") {
+			columns := strings.Split(line, "|")
+			editors = nil
+			for _, column := range columns[2 : len(columns)-2] {
+				editors = append(editors, strings.ReplaceAll(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(column)), " evidence"), " ", ""))
+			}
+			continue
+		}
 		match := inventoryRow.FindStringSubmatch(line)
 		if len(match) == 0 {
 			continue
 		}
 		columns := strings.Split(line, "|")
-		if len(columns) != 6 || rows[match[1]] != nil {
+		if len(editors) == 0 || len(columns) != len(editors)+4 || rows[match[1]] != nil {
 			return fmt.Errorf("ambiguous inventory row %s", match[1])
 		}
 		row := make(map[string]string)
-		for i, editor := range []string{"vscode", "jetbrains"} {
+		for i, editor := range editors {
 			row[editor] = inventoryReference.ReplaceAllStringFunc(strings.TrimSpace(columns[i+2]), func(reference string) string {
 				parts := inventoryReference.FindStringSubmatch(reference)
 				if target, ok := references[parts[2]]; ok {

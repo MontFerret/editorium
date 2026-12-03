@@ -9,6 +9,9 @@ on:
       plan-artifact:
         type: string
         required: true
+      profile:
+        type: string
+        required: true
       report-name:
         type: string
         required: true
@@ -24,6 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.commit }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
@@ -47,19 +51,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p .dist/conformance
+          mkdir -p .dist/conformance/report
           if ! gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
-            --jq '.jobs[] | {name, status, conclusion}' > .dist/conformance/jobs.jsonl; then
-            echo "::warning::Actions job status is unavailable. Missing artifacts will still be reported."
-            : > .dist/conformance/jobs.jsonl
+            --jq '.jobs[] | {run_id, run_attempt, name, status, conclusion}' > .dist/conformance/report/jobs.jsonl; then
+            echo "::warning::Actions job status is unavailable. Planned workers lack a verified conclusion."
+            : > .dist/conformance/report/jobs.jsonl
           fi
       - name: Write consolidated report
+        env:
+          INCOMPLETE_DOWNLOAD: ${{ steps.results.outcome != 'success' }}
+          EXPECT_SCOPE: ${{ inputs.report-name }}
+          PROFILE: ${{ inputs.profile }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         shell: bash
         run: |
           evidence="$GITHUB_WORKSPACE/.dist/conformance"
           mkdir -p "$evidence/results"
           status=0
-          go -C tools/editorium run . conformance report --plan "$evidence/plan/plan.json" --results "$evidence/results" --jobs "$evidence/jobs.jsonl" --out "$evidence/report" || status=$?
+          go -C tools/editorium run . conformance report --plan "$evidence/plan/plan.json" --results "$evidence/results" --incomplete-download="$INCOMPLETE_DOWNLOAD" --expect-scope "$EXPECT_SCOPE" --expect-profile "$PROFILE" --base "$BASE" --jobs "$evidence/report/jobs.jsonl" --out "$evidence/report" || status=$?
           if [[ -f "$evidence/report/summary.md" ]]; then
             cat "$evidence/report/summary.md" >> "$GITHUB_STEP_SUMMARY"
           fi
