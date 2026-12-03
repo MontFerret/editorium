@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { test } from 'node:test';
 import { verifyDistribution } from '../gradle-wrapper/wrapper.mjs';
-import { dependencyIdentity, wrapperIdentity } from './identity.mjs';
+import { dependencyIdentity, fingerprintForJava, wrapperIdentity } from './identity.mjs';
 import { prepareDependencies } from './prepare.mjs';
 import { acquire, retryAfter, transientGradleFailure } from './retry.mjs';
 import { copyDependencySnapshot, fitsSDKBudget } from './snapshot.mjs';
@@ -39,6 +39,12 @@ test('wrapper archive key follows the distribution URL and checksum', () => {
   assert.notEqual(selected.key, wrapperIdentity(wrapperProperties.replace(selected.sha, '0'.repeat(64))).key);
   assert.notEqual(selected.key, wrapperIdentity(wrapperProperties.replace('services.gradle.org', 'gradle.example.org')).key);
   assert.throws(() => wrapperIdentity(wrapperProperties.replace(selected.sha, 'bad')), /pinned SHA-256/);
+});
+
+test('the Java feature version invalidates Gradle resolution while patch versions share the key', () => {
+  const version25 = fingerprintForJava(fingerprint, 'JAVA_VERSION="25.0.4.1"');
+  assert.equal(fingerprintForJava(fingerprint, 'JAVA_VERSION="25.0.5"\r\n'), version25);
+  assert.notEqual(fingerprintForJava(fingerprint, 'JAVA_VERSION="26"'), version25);
 });
 
 test('the original wrapper ZIP must match the pin before staging', async (t) => {

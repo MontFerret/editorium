@@ -54,6 +54,12 @@ export function dependencyIdentity(platform, arch, gradle, fingerprint, buildScr
   };
 }
 
+export function fingerprintForJava(fingerprint, javaRelease) {
+  const feature = /^JAVA_VERSION="(\d+)(?:[.+-][^"]*)?"\r?$/m.exec(javaRelease)?.[1];
+  if (!feature || !/^[a-f\d]{64}$/.test(fingerprint)) throw new Error('Expected a dependency fingerprint and a JDK release file');
+  return createHash('sha256').update(`${feature}:${fingerprint}`).digest('hex');
+}
+
 export async function readWrapperIdentity() {
   return wrapperIdentity(await readFile(join(root, 'gradle/wrapper/gradle-wrapper.properties'), 'utf8'));
 }
@@ -65,11 +71,13 @@ export async function writeOutputs(values) {
 }
 
 export async function writeDependencyIdentity() {
-  const [wrapper, script, properties] = await Promise.all([
+  const [wrapper, script, properties, javaRelease] = await Promise.all([
     readWrapperIdentity(),
     readFile(join(root, 'build.gradle.kts'), 'utf8'),
     readFile(join(root, 'gradle.properties'), 'utf8'),
+    readFile(join(process.env.JAVA_HOME, 'release'), 'utf8'),
   ]);
   const { RUNNER_OS, RUNNER_ARCH, GRADLE_FINGERPRINT } = process.env;
-  await writeOutputs(dependencyIdentity(RUNNER_OS, RUNNER_ARCH, wrapper.version, GRADLE_FINGERPRINT, script, properties));
+  const fingerprint = fingerprintForJava(GRADLE_FINGERPRINT, javaRelease);
+  await writeOutputs(dependencyIdentity(RUNNER_OS, RUNNER_ARCH, wrapper.version, fingerprint, script, properties));
 }

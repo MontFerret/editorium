@@ -24,8 +24,9 @@ offline before running the workload.
 
 Gradle module restores try the exact fingerprint first, then the most recent
 compatible key for the same schema, OS, architecture, and Gradle version.
-The fingerprint covers Gradle settings and dependency declarations, wrapper
-inputs, and any version catalogs, locks, or dependency verification metadata.
+The fingerprint covers the JDK feature version, Gradle settings, dependency
+declarations, wrapper inputs, and any version catalogs, locks, or dependency
+verification metadata.
 The SDK and wrapper use exact keys. CI checks the original wrapper archive's
 SHA-256 before staging it, and the wrapper checks the ZIP again when it
 installs into a fresh Gradle home.
