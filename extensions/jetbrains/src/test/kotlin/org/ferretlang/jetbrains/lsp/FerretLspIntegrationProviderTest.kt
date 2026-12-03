@@ -1,6 +1,9 @@
 package org.ferretlang.jetbrains.lsp
 
+import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.platform.lsp.api.LspClientManager
+import com.intellij.testFramework.replaceService
 import com.intellij.platform.lsp.api.LspClientDescriptor
 import com.intellij.platform.lsp.api.LspIntegrationProvider
 import com.intellij.testFramework.LightVirtualFile
@@ -14,6 +17,20 @@ class FerretLspIntegrationProviderTest : BasePlatformTestCase() {
                 it is FerretLspIntegrationProvider
             },
         )
+    }
+
+    fun testProjectClosingStopsOnlyFerretWhileAnalysisIsAvailable() {
+        val analyzer = DaemonCodeAnalyzer.getInstance(project)
+        val stopped = mutableListOf<Class<out LspIntegrationProvider>>()
+        val manager = object : LspClientManager by LspClientManager.getInstance(project) {
+            override fun stopClients(providerClass: Class<out LspIntegrationProvider>) {
+                assertSame(analyzer, DaemonCodeAnalyzer.getInstance(project))
+                stopped.add(providerClass)
+            }
+        }
+        project.replaceService(LspClientManager::class.java, manager, testRootDisposable)
+        FerretLspProjectCloseListener().projectClosing(project)
+        assertEquals(listOf(FerretLspIntegrationProvider::class.java), stopped)
     }
 
     fun testLocalFerretFileStartsAProjectWideClient() {

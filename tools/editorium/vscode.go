@@ -79,44 +79,7 @@ func runVSCodeOperation(ctx context.Context, root, operation string) error {
 	case "build":
 		return runVSCodeScript(ctx, vscodePackageRoot(root), nil, "build")
 	case "test":
-		if _, err := syncFerretdProto(ctx, root, false, nil); err != nil {
-			return err
-		}
-
-		if err := generateVSCodeProto(ctx, root, true); err != nil {
-			return err
-		}
-
-		target, err := selectedTarget()
-		if err != nil {
-			return err
-		}
-
-		prepared, err := prepareVSCodeTarget(ctx, root, target)
-		if err != nil {
-			return err
-		}
-
-		packageRoot := vscodePackageRoot(root)
-		if err := runVSCodeScript(ctx, packageRoot, nil, "test"); err != nil {
-			return err
-		}
-
-		fixtureDir, err := os.MkdirTemp("", "editorium-wire-host-*")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(fixtureDir)
-		name := "wire-host"
-		if runtime.GOOS == "windows" {
-			name += ".exe"
-		}
-		host := filepath.Join(fixtureDir, name)
-		if err := runCommand(ctx, filepath.Join(root, "fixtures", "wire-host"), []string{"GOWORK=off"}, "go", "build", "-mod=readonly", "-o", host, "."); err != nil {
-			return err
-		}
-
-		return runVSCodeScript(ctx, packageRoot, []string{"FERRETD_TEST_PATH=" + prepared.StagedBinary, "FERRET_WIRE_HOST_PATH=" + host}, "test:integration")
+		return testVSCode(ctx, root, nil)
 	case "lint":
 		if _, err := syncFerretdProto(ctx, root, false, nil); err != nil {
 			return err
@@ -480,4 +443,55 @@ func cleanVSCode(root string) error {
 	}
 
 	return nil
+}
+
+func testVSCode(ctx context.Context, root string, environment []string) error {
+	return testVSCodeCandidate(ctx, root, environment, nil)
+}
+
+func testVSCodeCandidate(ctx context.Context, root string, environment []string, verify func(acquiredFerretd) error) error {
+	if _, err := syncFerretdProto(ctx, root, false, nil); err != nil {
+		return err
+	}
+
+	if err := generateVSCodeProto(ctx, root, true); err != nil {
+		return err
+	}
+
+	target, err := selectedTarget()
+	if err != nil {
+		return err
+	}
+
+	prepared, err := prepareVSCodeTarget(ctx, root, target)
+	if err != nil {
+		return err
+	}
+
+	if verify != nil {
+		if err := verify(prepared.Acquired); err != nil {
+			return err
+		}
+	}
+
+	packageRoot := vscodePackageRoot(root)
+	if err := runVSCodeScript(ctx, packageRoot, environment, "test"); err != nil {
+		return err
+	}
+
+	fixtureDir, err := os.MkdirTemp("", "editorium-wire-host-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(fixtureDir)
+	name := "wire-host"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	host := filepath.Join(fixtureDir, name)
+	if err := runCommand(ctx, filepath.Join(root, "fixtures", "wire-host"), []string{"GOWORK=off"}, "go", "build", "-mod=readonly", "-o", host, "."); err != nil {
+		return err
+	}
+
+	return runVSCodeScript(ctx, packageRoot, append(environment, "FERRETD_TEST_PATH="+prepared.StagedBinary, "FERRET_WIRE_HOST_PATH="+host), "test:integration")
 }

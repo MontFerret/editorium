@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 type WorkerRecord struct {
 	Run, Worker, Status, Detail                   string
 	SetupMS, DaemonMS, EditorBuildMS, WireBuildMS int64
+	Native                                        *NativeRecord       `json:",omitempty"`
 	CacheHits                                     map[string]bool     `json:",omitempty"`
 	GradleDependencies                            *GradleDependencies `json:",omitempty"`
 }
@@ -26,10 +28,11 @@ type GradleDependencies struct {
 
 type CellReport struct {
 	Cell
-	Outcome    Outcome
-	Reason     string
-	Attempt    *result `json:",omitempty"`
-	ResultPath string  `json:",omitempty"`
+	Outcome       Outcome
+	Reason        string
+	Attempt       *result `json:",omitempty"`
+	ResultPath    string  `json:",omitempty"`
+	NativeOutcome Outcome `json:",omitempty"`
 }
 
 type CoverageRow struct {
@@ -70,6 +73,8 @@ func Aggregate(plan Plan, evidence fs.FS, cases []Case, strict bool, jobs ...Hos
 	attempts := make(map[key]CellReport)
 	seenAttempts := make(map[string]bool)
 	workers := make(map[string]WorkerRecord)
+	native := make(map[string]NativeRecord)
+	nativePaths := make(map[string]string)
 	problem := func(path string, err error) {
 		report.Problems = append(report.Problems, fmt.Sprintf("%s: %v", path, err))
 	}
@@ -78,6 +83,32 @@ func Aggregate(plan Plan, evidence fs.FS, cases []Case, strict bool, jobs ...Hos
 			return err
 		}
 		switch entry.Name() {
+		case "native.json":
+			var record NativeRecord
+			if err := readEvidenceJSON(evidence, path, &record); err != nil {
+				problem(path, err)
+				return nil
+			}
+			w, ok := plan.Worker(record.Worker.ID)
+			if !plan.NeedsNative() || !ok || nativePaths[w.ID] != "" {
+				problem(path, fmt.Errorf("unexpected or duplicate native suite %q", record.Worker.ID))
+				return nil
+			}
+			if err := validateNativeRecord(record, plan, w); err != nil {
+				problem(path, err)
+				return nil
+			}
+			directory, err := fs.Sub(evidence, filepath.ToSlash(filepath.Dir(path)))
+			if err != nil {
+				return err
+			}
+			if err := verifyNativeReports(directory, plan, record); err != nil {
+				if record.Outcome == Passed {
+					record.Outcome = MissingEvidence
+				}
+				record.Detail = strings.TrimSpace(record.Detail + " " + err.Error())
+			}
+			native[w.ID], nativePaths[w.ID] = record, path
 		case "worker.json":
 			var worker WorkerRecord
 			if err := readEvidenceJSON(evidence, path, &worker); err != nil {
@@ -126,13 +157,28 @@ func Aggregate(plan Plan, evidence fs.FS, cases []Case, strict bool, jobs ...Hos
 			record = missingWorker(plan.Run, worker, jobs)
 			workers[worker.ID] = record
 		}
+		record.Native = nil
+		if suite, exists := native[worker.ID]; exists {
+			record.Native = &suite
+		}
+		for _, job := range jobs {
+			if job.Name == worker.JobName || strings.HasSuffix(job.Name, " / "+worker.JobName) {
+				if job.Conclusion != "success" && record.Status == "complete" {
+					record.Status, record.Detail = "blocked", "hosted worker ended "+job.Status+" "+job.Conclusion
+				}
+			}
+		}
 		report.Workers = append(report.Workers, record)
 	}
 	report.Qualified = len(report.Problems) == 0 && !plan.NoChanges && plan.Profile != Development && !plan.Preflight
-	report.GatePassed = len(report.Problems) == 0
+	enforcing := strict || plan.Profile == Development || slices.ContainsFunc(plan.Workers, func(w Worker) bool { return w.Enforced })
+	report.GatePassed = !enforcing || len(report.Problems) == 0
+	if strict && plan.NoChanges {
+		report.GatePassed = false
+	}
 	for _, worker := range report.Workers {
 		planned, _ := plan.Worker(worker.Worker)
-		if worker.Status != "complete" {
+		if worker.Status != "complete" || plan.NeedsNative() && (worker.Native == nil || worker.Native.Outcome != Passed) {
 			report.Qualified = false
 			if strict || planned.Enforced || plan.Profile == Development {
 				report.GatePassed = false
@@ -146,12 +192,30 @@ func Aggregate(plan Plan, evidence fs.FS, cases []Case, strict bool, jobs ...Hos
 		if row.Attempt == nil {
 			row.Outcome, row.Reason = cell.Outcome, cell.Reason
 			if cell.Execute {
-				row.Outcome, row.Reason = NotExecuted, "expected result did not arrive"
+				row.Outcome, row.Reason = MissingEvidence, "expected result did not arrive"
 				switch record := workers[cell.Worker]; record.Status {
 				case "blocked":
 					row.Outcome, row.Reason = Blocked, record.Detail
 				case "cancelled":
 					row.Reason = "worker cancelled: " + record.Detail
+				}
+			}
+		}
+		if gap := cell.Exception; gap != nil && plan.NeedsNative() {
+			row.NativeOutcome, row.Reason = MissingEvidence, "native suite record did not arrive"
+			if file := nativePaths[worker.ID]; file != "" {
+				directory := path.Dir(file)
+				files, err := fs.Sub(evidence, directory)
+				if err != nil {
+					return report, err
+				}
+				row.NativeOutcome, row.Reason = nativeTestOutcome(files, native[worker.ID], gap.Test)
+				row.ResultPath = path.Join(directory, gap.Test.Report)
+			}
+			if row.NativeOutcome != Passed {
+				report.Qualified = false
+				if strict || worker.Enforced || plan.RequiredOnly || plan.Preflight {
+					report.GatePassed = false
 				}
 			}
 		}

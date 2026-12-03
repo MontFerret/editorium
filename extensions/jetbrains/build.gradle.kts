@@ -168,6 +168,13 @@ tasks {
         certificateChainFile.fileProvider(verificationAnchor)
     }
     withType<Test>().configureEach {
+        if (name in setOf("test", "ferretdIntegrationTest")) {
+            providers.environmentVariable("EDITORIUM_NATIVE_REPORTS").orNull?.let { directory ->
+                reports.junitXml.outputLocation.fileValue(File(directory, name))
+                outputs.upToDateWhen { false }
+                outputs.doNotCacheIf("Qualification requires this native invocation") { true }
+            }
+        }
         testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
     test {

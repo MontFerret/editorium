@@ -20,7 +20,7 @@ const usage = `Usage:
   editorium test-installed <extension>
   editorium proto <sync|generate|check> [extension]
   editorium release <extension> <version|major|minor|patch|preid>
-  editorium conformance <plan|run|report> [options]
+  editorium conformance <plan|run|native|report> [options]
   editorium release-ci <operation> --tag <tag> [options]`
 
 func main() {

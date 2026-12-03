@@ -732,6 +732,8 @@ evidence, and execution outcomes.
 | Passed | The behavioral observations and owned-resource cleanup succeeded. |
 | Failed | An assertion, integration behavior, or cleanup failed. |
 | Unsupported | Central policy declares the capability inapplicable. |
+| Accepted coverage gap | An explicit exception names a mandatory native regression. Its execution has a separate outcome and report path. |
+| Missing evidence | A planned result, native suite, or required report did not arrive. |
 | Not implemented | A required scenario, product capability, or native driver operation is missing. |
 | Blocked | A prerequisite prevented trustworthy execution. |
 | Not executed | The case was filtered, the worker was cancelled, or its result is missing. |
@@ -749,6 +751,7 @@ the independent qualification outcome in the conformance report.
 | --- | --- |
 | Development | The current host, selected editors, and an optional case ID or domain. |
 | PR | Required scenarios on each supported CI host for every affected editor. |
+| Admission | Every registered editor and all hosted targets on one clean candidate. The report always requires a passing verdict. |
 | Release | All required targets for the integration at the tagged revision. Local release preflight records the base revision and proposed manifest blobs for the current host. |
 
 The Editorium validation workflow delegates affected-editor selection to Go. A
@@ -793,20 +796,57 @@ test exercises this path without starting a debugger fixture.
 
 ### Approval and rollout
 
-VS Code and JetBrains start in observation. Activate an editor's gate after
-two independent complete hosted runs at the same candidate revision pass its
-three targets with strict reporting. Record the runs and the release-profile
-rehearsal before changing the enforcement setting in the Go integration
-catalog. The first rollout uses the full required matrix.
+VS Code and JetBrains are in observation. On the current catalog a full run
+plans 41 shared cases for each of two editors on Linux amd64, macOS arm64 and
+Windows amd64. Each of the six workers also owes two native test results.
+The report therefore expects 246 shared executions and 12 native gap results.
+Signature help and document symbols are optional inventory items.
 
-Runtime discovery retry and outstanding-inspection cancellation are approved
-shared gaps for the exact editor test versions and host targets recorded in Go.
-Their native evidence and reconsideration conditions are shown in the report.
-Propose an exception in a policy change with a contract, editor version,
-platform, rationale, evidence, and retirement condition. Retire it when the
-shared observation is available or revisit it when the test version changes.
-The optional signature-help and document-symbol actions retain their
-inventory evidence.
+The Go catalog declares the exact native suite, test name and report for
+`runtime.retry` and `debugger.cancel-inspection`. Each exception records the
+editor build, platform, reason and retirement condition. Unsupported contracts
+require a policy rationale. A driver handshake can report a missing operation
+but cannot authorize a policy exception.
+
+**Read native evidence.** Each schema 3 worker artifact contains the shared
+attempts and a fresh `native-*/` directory with the original Mocha JSON or
+Gradle JUnit XML. Its `native.json` identifies the worker, source revision,
+protocol, run attempt, observed daemon archive digest, suite outcome, duration
+and report hashes. The reporter checks the original suite inventory and the
+named tests. A skipped, missing, duplicated or retried required regression
+cannot satisfy its gap. Read older artifacts with their recorded checkout.
+Unfiltered enforced local tests and release preflight capture the native
+suite once alongside their shared results.
+
+**Collect admission evidence.** Dispatch the existing **Editorium validation**
+workflow twice at the same final commit. Use separate run IDs and first
+attempts. The admission profile ignores PR path filtering. It runs packaging
+and both native suites with the shared matrix, records original failures, and
+uses strict aggregation. Keep the plan, all worker artifacts, the report and
+links to both runs. Strictly replay each report from the clean candidate
+checkout using the command above with `--expect-scope editorium --expect-profile admission`.
+Check the candidate SHA, job conclusions, platform matrix, native evidence,
+cleanup and package checks. A changed candidate starts a new pair.
+
+For targeted Linux verification select **JetBrains validation** with profile
+`language-cleanup`. It exercises `language.file-recognition` and
+`language.lifecycle` in independent development hosts and retains both
+attempts. Locally run `make test jetbrains SUITE=conformance CASE=language.file-recognition`.
+The project-closing listener asks the native LSP manager to stop Ferret clients
+while the project's analyzer is available. The lifecycle case independently
+observes the server process exit.
+
+**Promotion and releases.** Record both complete hosted runs and a read-only
+release-profile rehearsal in the maintainer decision. Only a maintainer enables
+the catalog's enforcement setting and selects the existing conformance check
+for branch protection. Routine PRs continue using the affected-editor plan.
+Tagged release validation reports the tagged commit and editor scope. Failure
+of an enforced aggregate prevents publication through the existing validation
+dependency. Installed VSIX receipts and JetBrains signing and tag verification
+remain part of publication. Marketplace recovery uses the verified original
+release assets. A full fresh workflow attempt collects new qualification
+evidence after an interrupted qualification.
+
 
 ### Hosted observation record
 

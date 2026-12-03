@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 )
@@ -30,14 +31,21 @@ type Coverage struct {
 	Aspects  []string
 }
 
+type NativeTest struct {
+	Report, Suite, Name string
+}
+
 type Exception struct {
+	Test                                                              NativeTest
 	Contract, Editor, Version, Platform, Reason, Evidence, Reconsider string
 }
 
 type Policy struct {
-	Default      Requirement
-	Requirements map[string]Requirement
-	Exceptions   []Exception
+	Default       Requirement
+	DefaultReason string
+	Reasons       map[string]string
+	Requirements  map[string]Requirement
+	Exceptions    []Exception
 }
 
 const inventory = "docs/architecture/conformance-testing.md"
@@ -174,6 +182,18 @@ func ValidatePolicy(cases []Case, policy Policy) error {
 			return fmt.Errorf("invalid requirement for contract %q: %q", contract, requirement)
 		}
 	}
+	for _, behavior := range Behaviors() {
+		if requirement := policy.Requirement(behavior.ID); requirement == Inapplicable || requirement == EditorSpecific {
+			if policy.unsupportedReason(behavior.ID) == "" {
+				return fmt.Errorf("unsupported contract %s needs a rationale", behavior.ID)
+			}
+		}
+	}
+	for _, exception := range policy.Exceptions {
+		if !fs.ValidPath(exception.Test.Report) || (!strings.HasSuffix(exception.Test.Report, ".xml") && !strings.HasSuffix(exception.Test.Report, ".json")) || exception.Test.Suite == "" || exception.Test.Name == "" {
+			return fmt.Errorf("gap %s needs an exact native report, suite and test", exception.Contract)
+		}
+	}
 	covered := make(map[string]map[string]bool)
 	seen := make(map[string]bool)
 	for _, scenario := range cases {
@@ -224,6 +244,13 @@ func ValidatePolicy(cases []Case, policy Policy) error {
 		}
 	}
 	return nil
+}
+
+func (p Policy) unsupportedReason(contract string) string {
+	if _, explicit := p.Requirements[contract]; explicit {
+		return strings.TrimSpace(p.Reasons[contract])
+	}
+	return strings.TrimSpace(p.DefaultReason)
 }
 
 func validRequirement(requirement Requirement) bool {

@@ -179,14 +179,6 @@ jobs:
             "${args[@]}"
           fi
 
-      - name: Upload shared conformance evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: conformance-worker-${{ matrix.ID }}-${{ github.run_attempt }}
-          path: .dist/conformance/${{ matrix.ID }}/
-          include-hidden-files: true
-          if-no-files-found: warn
 
       - name: Test conformance runner
         run: go -C tools/editorium test -count=1 ./internal/conformance
@@ -196,9 +188,20 @@ jobs:
         run: go -C tools/editorium test -count=20 -run '^TestWindowsCleanup' ./internal/conformance
 
       - name: Test plugin and pinned daemon
+        shell: bash
         env:
+          WORKER: ${{ matrix.ID }}
           FERRET_TEST_PASSIVE_HOST_LOSS: ${{ (inputs.strict-qualification || inputs.profile == 'release') && '1' || '0' }}
-        run: make test jetbrains SUITE=native
+        run: go -C tools/editorium run . conformance native --editor jetbrains --plan "$GITHUB_WORKSPACE/.dist/conformance/plan/plan.json" --worker "$WORKER" --out "$GITHUB_WORKSPACE/.dist/conformance/$WORKER"
+
+      - name: Upload shared conformance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-worker-${{ matrix.ID }}-${{ github.run_attempt }}
+          path: .dist/conformance/${{ matrix.ID }}/
+          include-hidden-files: true
+          if-no-files-found: warn
 
       - name: Preserve test reports
         if: failure()
@@ -208,7 +211,7 @@ jobs:
           path: extensions/jetbrains/build/reports/tests/
 
   package:
-    if: inputs.profile != 'language-cleanup' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || inputs.profile == 'release')
+    if: inputs.profile != 'language-cleanup' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || inputs.profile == 'release' || inputs.plan-artifact != '')
     name: Build, verify, and package
     env:
       JETBRAINS_RELEASE_COMMIT: ${{ inputs.commit }}
@@ -338,3 +341,4 @@ jobs:
       commit: ${{ inputs.commit || github.sha }}
       plan-artifact: ${{ needs.conformance-plan.outputs.artifact }}
       report-name: jetbrains
+      profile: ${{ inputs.strict-qualification && 'release' || inputs.profile || 'pr' }}

@@ -6,28 +6,32 @@ import (
 	"strings"
 )
 
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 type Profile string
 
 const (
 	Development Profile = "development"
 	PullRequest Profile = "pr"
+	Admission   Profile = "admission"
 	Release     Profile = "release"
 )
 
 type Outcome string
 
 const (
-	Passed         Outcome = "passed"
-	Failed         Outcome = "failed"
-	Unsupported    Outcome = "unsupported"
-	NotImplemented Outcome = "not implemented"
-	Blocked        Outcome = "blocked"
-	NotExecuted    Outcome = "not executed"
+	AcceptedGap     Outcome = "accepted coverage gap"
+	MissingEvidence Outcome = "missing evidence"
+	Passed          Outcome = "passed"
+	Failed          Outcome = "failed"
+	Unsupported     Outcome = "unsupported"
+	NotImplemented  Outcome = "not implemented"
+	Blocked         Outcome = "blocked"
+	NotExecuted     Outcome = "not executed"
 )
 
 type Worker struct {
+	NativeSuites                                                 []string `json:",omitempty"`
 	ID, Editor, EditorProfile, ExpectedVersion, Platform, Runner string
 	JobName, DaemonArtifact, DaemonDigest                        string
 	Enforced                                                     bool
@@ -49,12 +53,22 @@ type Plan struct {
 	Profile                                           Profile
 	Preflight, WorkingCopy, NoChanges                 bool
 	RequiredOnly                                      bool `json:",omitempty"`
+	Editors                                           []string
+	Contracts                                         map[string]map[string]Requirement
 	Workers                                           []Worker
 	Cells                                             []Cell
 }
 
 func GeneratePlan(plan Plan, policies map[string]Policy, cases []Case) (Plan, error) {
 	plan.SchemaVersion = SchemaVersion
+	plan.Contracts = make(map[string]map[string]Requirement)
+	for editor, policy := range policies {
+		contracts := make(map[string]Requirement)
+		for _, b := range Behaviors() {
+			contracts[b.ID] = policy.Requirement(b.ID)
+		}
+		plan.Contracts[editor] = contracts
+	}
 	for _, worker := range plan.Workers {
 		policy, ok := policies[worker.Editor]
 		if !ok {
@@ -78,7 +92,13 @@ func GeneratePlan(plan Plan, policies map[string]Policy, cases []Case) (Plan, er
 			cell := Cell{Worker: worker.ID, Case: scenario.ID, Requirement: requirement}
 			switch requirement {
 			case Inapplicable, EditorSpecific:
-				cell.Outcome, cell.Reason = Unsupported, "central capability policy"
+				cell.Outcome = Unsupported
+				for _, contract := range scenario.contracts {
+					if status := policy.Requirement(contract); status == Inapplicable || status == EditorSpecific {
+						cell.Reason = contract + ": " + policy.unsupportedReason(contract)
+						break
+					}
+				}
 			case Planned:
 				cell.Outcome, cell.Reason = NotImplemented, "product capability planned in central policy"
 			default:
@@ -91,7 +111,7 @@ func GeneratePlan(plan Plan, policies map[string]Policy, cases []Case) (Plan, er
 		}
 		for _, behavior := range Behaviors() {
 			requirement := policy.Requirement(behavior.ID)
-			if behavior.Gap == "" && requirement != Planned {
+			if behavior.Gap == "" && requirement != Planned && requirement != Inapplicable && requirement != EditorSpecific {
 				continue
 			}
 			if slices.ContainsFunc(cases, func(c Case) bool {
@@ -105,7 +125,7 @@ func GeneratePlan(plan Plan, policies map[string]Policy, cases []Case) (Plan, er
 			cell := Cell{Worker: worker.ID, Contract: behavior.ID, Requirement: requirement, Outcome: NotImplemented, Reason: behavior.Gap}
 			switch requirement {
 			case Inapplicable, EditorSpecific:
-				cell.Outcome, cell.Reason = Unsupported, "central capability policy"
+				cell.Outcome, cell.Reason = Unsupported, policy.unsupportedReason(behavior.ID)
 			case Planned:
 				cell.Reason = "product capability planned in central policy"
 			}
@@ -113,7 +133,7 @@ func GeneratePlan(plan Plan, policies map[string]Policy, cases []Case) (Plan, er
 				if cell.Outcome != NotImplemented || requirement != Required || behavior.Gap == "" {
 					return plan, fmt.Errorf("exception for %s does not describe a required shared gap", behavior.ID)
 				}
-				cell.Exception = &exception
+				cell.Exception, cell.Outcome = &exception, AcceptedGap
 				delete(exceptions, behavior.ID)
 			}
 			plan.Cells = append(plan.Cells, cell)
@@ -130,7 +150,7 @@ func (p Plan) Validate() error {
 		return fmt.Errorf("invalid qualification manifest identity")
 	}
 	switch p.Profile {
-	case Development, PullRequest, Release:
+	case Development, PullRequest, Release, Admission:
 	default:
 		return fmt.Errorf("unknown qualification profile %q", p.Profile)
 	}
@@ -188,4 +208,8 @@ func (p Plan) Worker(id string) (Worker, bool) {
 
 func selectedCase(filter, scenario string) bool {
 	return filter == "" || scenario == filter || strings.HasPrefix(scenario, filter+".")
+}
+
+func (p Plan) NeedsNative() bool {
+	return p.Profile != Development || p.RequiredOnly
 }

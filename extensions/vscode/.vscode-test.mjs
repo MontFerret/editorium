@@ -12,6 +12,12 @@ const profileRoot = conformanceWorkspace
 const testWorkspace = fileURLToPath(
   new URL('./test/fixtures/multi-root.code-workspace', import.meta.url),
 );
+const nativeReports = process.env.EDITORIUM_NATIVE_REPORTS;
+const nativeReporter = label => nativeReports ? {
+  reporter: 'json',
+  reporterOption: { output: join(nativeReports, label + '.json') },
+} : {};
+
 const vscodeExecutable = process.env.EDITORIUM_VSCODE_TEST_EXECUTABLE;
 const vscodeInstallation = vscodeExecutable
   ? { useInstallation: { fromPath: vscodeExecutable } }
@@ -51,6 +57,7 @@ export default defineConfig([
     mocha: {
       ui: 'tdd',
       timeout: 20_000,
+      ...nativeReporter('unit'),
     },
   },
   {
@@ -62,6 +69,7 @@ export default defineConfig([
     mocha: {
       ui: 'tdd',
       timeout: 60_000,
+      ...nativeReporter('integration'),
     },
   },
 ]);

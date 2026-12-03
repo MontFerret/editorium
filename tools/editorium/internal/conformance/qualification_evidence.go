@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Schema v2 lists the common logs in EvidenceFiles and identifies named Wire
+// The shared attempt lists the common logs in EvidenceFiles and identifies named Wire
 // traces through Runtime.Applications or Debugger.Fixtures.Applications.
 func validatePassingEvidence(files fs.FS, scenario Case, r result) error {
 	required := []string{"editor.log", "bridge.log"}
@@ -64,6 +64,8 @@ func validateLaunchEvidence(files fs.FS, scenario Case, r result) error {
 	var method string
 	var id uint64
 	var shutdown bool
+	observed := make(map[string]bool)
+	documents := make(map[string]observation)
 	scanner := bufio.NewScanner(log)
 	// Incoming frames can occupy one MiB, plus the human-readable trace prefix.
 	scanner.Buffer(make([]byte, 4096), 1024*1024+16)
@@ -81,7 +83,9 @@ func validateLaunchEvidence(files fs.FS, scenario Case, r result) error {
 				}
 			case "execution.start", "debug.launch", "shutdown":
 			default:
-				continue
+				if scenario.language == nil || !slices.Contains(scenario.operations, operation) {
+					continue
+				}
 			}
 			id, err = strconv.ParseUint(number, 10, 64)
 			if err != nil || id == 0 {
@@ -104,6 +108,12 @@ func validateLaunchEvidence(files fs.FS, scenario Case, r result) error {
 		if msg.Error != "" {
 			return fmt.Errorf("failed bridge call %s: %s", method, msg.Error)
 		}
+		if scenario.language != nil && method != "shutdown" {
+			if err := validateLanguageReply(method, msg.Result, documents); err != nil {
+				return fmt.Errorf("%s: %w", method, err)
+			}
+		}
+		observed[method] = true
 		switch method {
 		case "execution.start":
 			var run struct{ ID string }
@@ -136,6 +146,13 @@ func validateLaunchEvidence(files fs.FS, scenario Case, r result) error {
 	}
 	if !shutdown || method != "" {
 		return fmt.Errorf("bridge.log lacks completed driver shutdown")
+	}
+	if scenario.language != nil {
+		for _, op := range scenario.operations {
+			if !observed[op] {
+				return fmt.Errorf("bridge.log lacks completed %s observation", op)
+			}
+		}
 	}
 	if len(runs) != len(r.Executions) || len(runs) == 0 && slices.Contains(scenario.operations, "execution.start") {
 		return fmt.Errorf("execution evidence has %d records for %d starts", len(r.Executions), len(runs))
@@ -237,4 +254,66 @@ func checkApplicationTrace(files fs.FS, name, endpoint string) error {
 		}
 	}
 	return fmt.Errorf("%s lacks Wire readiness at %s", name, endpoint)
+}
+
+func validateLanguageReply(method string, data json.RawMessage, documents map[string]observation) error {
+	if strings.HasPrefix(method, "server.") {
+		var server struct {
+			PID     *int
+			Failure string
+		}
+		if err := json.Unmarshal(data, &server); err != nil {
+			return err
+		}
+		if server.PID == nil || *server.PID < 0 || method == "server.disrupt" && server.Failure == "" {
+			return fmt.Errorf("missing server observation")
+		}
+		return nil
+	}
+	var document observation
+	if err := json.Unmarshal(data, &document); err != nil {
+		return err
+	}
+	if document.URI == "" || document.Handle == "" || document.Path == "" || document.Revision == "" {
+		return fmt.Errorf("missing document identity")
+	}
+	opening := method == "document.open" || method == "document.create"
+	if !opening {
+		previous, ok := documents[document.Handle]
+		if !ok || previous.URI != document.URI || previous.Path != document.Path {
+			return fmt.Errorf("document handle does not identify an open document")
+		}
+	}
+	if method == "document.close" {
+		delete(documents, document.Handle)
+	} else {
+		documents[document.Handle] = document
+	}
+	switch method {
+	case "document.open", "document.create":
+		if document.Language == "" {
+			return fmt.Errorf("missing document language")
+		}
+	case "diagnostics":
+		if document.Diagnostics == nil {
+			return fmt.Errorf("missing diagnostic publication")
+		}
+	case "completion":
+		if document.Candidates == nil {
+			return fmt.Errorf("missing completion candidates")
+		}
+	case "definition":
+		if document.Target == nil || document.Target.Path == "" || document.Target.Position == nil {
+			return fmt.Errorf("missing definition target")
+		}
+	case "hover":
+		if document.Hover == "" {
+			return fmt.Errorf("missing hover text")
+		}
+	case "highlighting":
+		if len(document.Categories) == 0 {
+			return fmt.Errorf("missing semantic categories")
+		}
+	}
+	return nil
 }
