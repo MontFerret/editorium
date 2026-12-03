@@ -302,7 +302,7 @@ tasks.register("prepareCiDependencies") {
         System.getenv("EDITORIUM_GRADLE_CI_SDK_FILE")?.let { File(it).writeText(sdk.absolutePath) }
         for (name in listOf(
             "compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath",
-            "kotlinCompilerClasspath", "intellijPluginVerifier", "marketplaceZipSigner",
+            "kotlinCompilerClasspath", "intellijPlatformJavaCompiler", "intellijPluginVerifier", "marketplaceZipSigner",
         )) {
             configurations.getByName(name).resolve()
         }
