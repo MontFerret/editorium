@@ -118,6 +118,25 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
+      - &signing-preparation-capability
+        name: Check signing preparation support at the tagged revision
+        id: signing-preparation
+        shell: bash
+        run: |
+          if [[ -f .github/actions/gradle-dependencies/prepare.mjs ]]; then
+            echo 'supported=true' >> "$GITHUB_OUTPUT"
+          fi
+      - &signing-dependencies
+        name: Prepare Gradle signing dependencies
+        if: steps.signing-preparation.outputs.supported == 'true'
+        uses: ./.github/actions/gradle-dependencies
+        with:
+          profile: signing
+      - &offline-signing
+        name: Use offline Gradle signing
+        if: steps.signing-preparation.outputs.supported == 'true'
+        shell: bash
+        run: echo 'EDITORIUM_GRADLE_OFFLINE=1' >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ needs.qualify.outputs.artifact-id }}
@@ -194,6 +213,9 @@ jobs:
       - *checkout
       - *setup-go
       - *setup-java
+      - *signing-preparation-capability
+      - *signing-dependencies
+      - *offline-signing
       - *certificate
       - name: Verify original GitHub assets
         id: verified

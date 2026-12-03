@@ -71,6 +71,8 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.qualification-matrix || needs.conformance-plan.outputs.matrix) }}
     runs-on: ${{ matrix.Runner }}
+    env:
+      EDITORIUM_GRADLE_OFFLINE: '1'
 
     steps:
       - name: Check out repository
@@ -132,6 +134,11 @@ jobs:
           EDITORIUM_CACHE_GO: ${{ steps.godeps.outputs.hit }}
           EDITORIUM_CACHE_FERRETD: ${{ steps.ferretd.outputs.hit }}
           EDITORIUM_CACHE_GRADLE: ${{ steps.gradle.outputs.hit }}
+          EDITORIUM_GRADLE_CACHE_STATE: ${{ steps.gradle.outputs.state }}
+          EDITORIUM_GRADLE_SDK_CACHE_STATE: ${{ steps.gradle.outputs.sdk-state }}
+          EDITORIUM_GRADLE_WRAPPER_CACHE_STATE: ${{ steps.gradle.outputs.wrapper-state }}
+          EDITORIUM_GRADLE_PREPARATION_MS: ${{ steps.gradle.outputs.duration }}
+          EDITORIUM_GRADLE_PREPARATION_ONLINE: ${{ steps.gradle.outputs.online }}
         run: |
           args=(go -C tools/editorium run . conformance run --plan "$GITHUB_WORKSPACE/.dist/conformance/plan/plan.json" --worker "$WORKER" --out "$GITHUB_WORKSPACE/.dist/conformance/$WORKER")
           if [[ "$RUNNER_OS" == Linux ]]; then
@@ -161,13 +168,6 @@ jobs:
           FERRET_TEST_PASSIVE_HOST_LOSS: ${{ (inputs.strict-qualification || inputs.profile == 'release') && '1' || '0' }}
         run: make test jetbrains SUITE=native
 
-      - name: Snapshot Gradle dependencies
-        if: steps.gradle.outputs.hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        uses: ./.github/actions/gradle-dependencies
-        with:
-          operation: snapshot
-          write: 'true'
-
       - name: Preserve test reports
         if: failure()
         uses: actions/upload-artifact@v4
@@ -180,6 +180,7 @@ jobs:
     name: Build, verify, and package
     env:
       JETBRAINS_RELEASE_COMMIT: ${{ inputs.commit }}
+      EDITORIUM_GRADLE_OFFLINE: '1'
     outputs:
       sha256: ${{ steps.digest.outputs.sha256 }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -211,6 +212,35 @@ jobs:
 
       - *refresh-checksums
 
+      - name: Acquire verified daemon archives for the trusted cache
+        if: steps.ferretd-package.outputs.hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        run: go -C tools/editorium run . ci-prefetch-ferretd-archives
+
+      - name: Retain verified daemon archives
+        if: steps.ferretd-package.outputs.hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: ./.github/actions/ferretd-cache
+        with:
+          operation: save
+          write: 'true'
+
+      - name: Prepare the Linux Plugin Verifier IDEs
+        id: verifier-ides
+        shell: bash
+        run: node .github/actions/gradle-dependencies/prepare.mjs verifier
+
+      - name: Summarize Plugin Verifier IDE acquisition
+        if: always() && steps.verifier-ides.outcome != 'skipped'
+        shell: bash
+        env:
+          OFFLINE_READY: ${{ steps.verifier-ides.outputs.ready }}
+          ACQUISITION_MS: ${{ steps.verifier-ides.outputs.duration }}
+          RESOLVED_ONLINE: ${{ steps.verifier-ides.outputs.online }}
+          RETRIES: ${{ steps.verifier-ides.outputs.retries }}
+          DOWNLOADS: ${{ steps.verifier-ides.outputs.downloads }}
+        run: |
+          printf '### Plugin Verifier IDEs\n\nOffline preparation: %s (%s ms). Online resolution: %s. Retries: %s. Gradle download log entries: %s.\n' \
+            "${OFFLINE_READY:-false}" "${ACQUISITION_MS:-unknown}" "${RESOLVED_ONLINE:-unknown}" "${RETRIES:-0}" "${DOWNLOADS:-0}" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Check release tooling
         shell: bash
         working-directory: tools/editorium
@@ -230,13 +260,6 @@ jobs:
 
       - name: Recheck package contents
         run: make package-check jetbrains
-
-      - name: Retain verified daemon archives
-        if: steps.ferretd-package.outputs.hit != 'true'
-        uses: ./.github/actions/ferretd-cache
-        with:
-          operation: save
-          write: 'true'
 
       - name: Upload Plugin Verifier reports
         if: always()

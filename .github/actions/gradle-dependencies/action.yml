@@ -1,45 +1,170 @@
-name: Restore or snapshot Gradle dependencies
-description: Retain Gradle module artifacts and resolution metadata in a platform-specific cache.
+name: Prepare Gradle dependencies
+description: Restore dependency inputs and complete the requested Gradle workload's offline preparation.
 inputs:
-  operation:
-    description: Restore the cached modules or collect and save a snapshot
-    default: restore
+  profile:
+    description: Baseline development dependencies or release signing tools
+    default: baseline
   write:
-    description: Whether this job is the designated cache writer
+    description: Publish completed baseline snapshots from the warming workflow
     default: 'false'
 outputs:
   hit:
-    description: Whether the exact key was restored
-    value: ${{ steps.cache.outputs.hit }}
+    description: Whether the exact Gradle modules key was restored
+    value: ${{ steps.modules.outputs.hit }}
+  state:
+    description: Gradle modules cache state
+    value: ${{ steps.modules.outputs.state }}
+  sdk-state:
+    description: Primary IntelliJ SDK cache state
+    value: ${{ steps.sdk.outputs.state }}
+  wrapper-state:
+    description: Gradle wrapper archive cache state
+    value: ${{ steps.wrapper.outputs.state }}
+  duration:
+    description: Dependency resolution duration in milliseconds
+    value: ${{ steps.prepare.outputs.duration }}
+  online:
+    description: Whether online Gradle resolution was needed
+    value: ${{ steps.prepare.outputs.online }}
 runs:
   using: composite
   steps:
+    - name: Use an isolated Gradle home
+      shell: bash
+      env:
+        GRADLE_CI_HOME: ${{ runner.temp }}/editorium-gradle-home
+        SDK_POINTER: ${{ runner.temp }}/editorium-gradle-sdk-file
+      run: |
+        printf 'GRADLE_USER_HOME=%s\n' "$GRADLE_CI_HOME" >> "$GITHUB_ENV"
+        printf 'EDITORIUM_GRADLE_CI_SDK_FILE=%s\n' "$SDK_POINTER" >> "$GITHUB_ENV"
+
     - name: Set up Gradle
-      if: inputs.operation == 'restore'
       uses: gradle/actions/setup-gradle@v6
       with:
         cache-disabled: true
+    - id: wrapper
+      uses: ./.github/actions/gradle-wrapper
 
-    - id: cache
-      if: inputs.operation == 'restore'
-      uses: ./.github/actions/dependency-cache
-      with:
-        key: editorium-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('extensions/jetbrains/gradle/wrapper/gradle-wrapper.properties', 'extensions/jetbrains/settings.gradle.kts', 'extensions/jetbrains/build.gradle.kts') }}
-        path: ${{ runner.temp }}/editorium-gradle-modules
-
-    - name: Copy Gradle dependency files
-      if: inputs.operation == 'snapshot' || steps.cache.outputs.hit == 'true'
+    - id: keys
       shell: bash
       env:
-        GRADLE_CACHE_OPERATION: ${{ inputs.operation }}
-      run: node "$GITHUB_ACTION_PATH/snapshot.mjs" "$GRADLE_CACHE_OPERATION"
+        GRADLE_FINGERPRINT: >-
+          ${{ hashFiles('extensions/jetbrains/**/*.gradle', 'extensions/jetbrains/**/*.gradle.kts',
+          'extensions/jetbrains/**/gradle.properties', 'extensions/jetbrains/**/gradle/**',
+          'extensions/jetbrains/**/gradle.lockfile', 'extensions/jetbrains/**/buildSrc/src/**',
+          'extensions/jetbrains/**/build-logic/src/**', 'extensions/jetbrains/**/*.versions.toml',
+          '.github/actions/gradle-dependencies/action.yml', '.github/actions/gradle-dependencies/identity.mjs',
+          '.github/actions/gradle-dependencies/prepare.mjs', '.github/actions/gradle-dependencies/snapshot.mjs') }}
+      run: node --input-type=module -e 'const { writeDependencyIdentity } = await import(process.argv[1]); await writeDependencyIdentity()' "./.github/actions/gradle-dependencies/identity.mjs"
 
+    - id: modules
+      uses: ./.github/actions/dependency-cache
+      with:
+        key: ${{ steps.keys.outputs.modules }}
+        restore-keys: ${{ steps.keys.outputs.prefix }}
+        path: ${{ runner.temp }}/editorium-gradle-modules
+    - id: restored-modules
+      if: steps.modules.outputs.state == 'exact' || steps.modules.outputs.state == 'fallback'
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/snapshot.mjs" restore-modules
 
-    - name: Retain completed Gradle dependency snapshot
-      if: inputs.operation == 'snapshot'
+    - id: sdk
+      if: inputs.profile == 'baseline'
+      uses: ./.github/actions/dependency-cache
+      with:
+        key: ${{ steps.keys.outputs.sdk }}
+        path: ${{ runner.temp }}/editorium-gradle-intellij-sdk
+    - id: restored-sdk
+      if: steps.sdk.outputs.hit == 'true'
+      shell: bash
+      env:
+        SDK_VERSION: ${{ steps.keys.outputs.sdk-version }}
+      run: node "$GITHUB_ACTION_PATH/snapshot.mjs" restore-sdk
+
+    - id: prepare
+      shell: bash
+      env:
+        GRADLE_PROFILE: ${{ inputs.profile }}
+      run: node "$GITHUB_ACTION_PATH/prepare.mjs" "$GRADLE_PROFILE"
+
+    - id: module-snapshot
+      if: inputs.write == 'true' && inputs.profile == 'baseline' && steps.prepare.outputs.ready == 'true' && steps.modules.outputs.hit != 'true'
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/snapshot.mjs" snapshot-modules
+    - name: Save completed module snapshot
+      if: steps.module-snapshot.outcome == 'success'
       uses: ./.github/actions/dependency-cache
       with:
         operation: save
-        key: editorium-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('extensions/jetbrains/gradle/wrapper/gradle-wrapper.properties', 'extensions/jetbrains/settings.gradle.kts', 'extensions/jetbrains/build.gradle.kts') }}
+        write: 'true'
+        key: ${{ steps.keys.outputs.modules }}
         path: ${{ runner.temp }}/editorium-gradle-modules
-        write: ${{ inputs.write }}
+    - id: modules-available
+      if: steps.module-snapshot.outcome == 'success'
+      uses: ./.github/actions/dependency-cache
+      with:
+        operation: lookup
+        key: ${{ steps.keys.outputs.modules }}
+        path: ${{ runner.temp }}/editorium-gradle-modules
+
+    - id: sdk-snapshot
+      if: inputs.write == 'true' && inputs.profile == 'baseline' && steps.prepare.outputs.ready == 'true' && steps.sdk.outputs.hit != 'true'
+      shell: bash
+      env:
+        SDK_VERSION: ${{ steps.keys.outputs.sdk-version }}
+      run: node "$GITHUB_ACTION_PATH/snapshot.mjs" snapshot-sdk
+    - id: budget
+      if: steps.sdk-snapshot.outcome == 'success'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SDK_BYTES: ${{ steps.sdk-snapshot.outputs.bytes }}
+      run: node "$GITHUB_ACTION_PATH/snapshot.mjs" budget
+    - name: Save the primary IntelliJ SDK installer
+      if: steps.budget.outputs.fits == 'true'
+      uses: ./.github/actions/dependency-cache
+      with:
+        operation: save
+        write: 'true'
+        key: ${{ steps.keys.outputs.sdk }}
+        path: ${{ runner.temp }}/editorium-gradle-intellij-sdk
+    - id: sdk-available
+      if: steps.budget.outputs.fits == 'true'
+      uses: ./.github/actions/dependency-cache
+      with:
+        operation: lookup
+        key: ${{ steps.keys.outputs.sdk }}
+        path: ${{ runner.temp }}/editorium-gradle-intellij-sdk
+
+    - name: Summarize Gradle dependency preparation
+      if: always()
+      shell: bash
+      env:
+        GRADLE_PROFILE: ${{ inputs.profile }}
+        MODULES_KEY: ${{ steps.keys.outputs.modules }}
+        MODULES_MATCH: ${{ steps.modules.outputs.matched-key }}
+        MODULES_STATE: ${{ steps.modules.outputs.state }}
+        MODULES_BYTES: ${{ steps.module-snapshot.outputs.bytes || steps.restored-modules.outputs.bytes }}
+        MODULES_PUBLICATION: ${{ steps.modules-available.outputs.hit == 'true' && 'available' || steps.modules.outputs.hit == 'true' && 'already available' || inputs.write == 'true' && 'unconfirmed' || 'read-only' }}
+        SDK_KEY: ${{ steps.keys.outputs.sdk }}
+        SDK_STATE: ${{ steps.sdk.outputs.state }}
+        SDK_BYTES: ${{ steps.sdk-snapshot.outputs.bytes || steps.restored-sdk.outputs.bytes }}
+        SDK_PUBLICATION: ${{ steps.sdk-available.outputs.hit == 'true' && 'available' || steps.sdk.outputs.hit == 'true' && 'already available' || steps.budget.outputs.fits == 'false' && 'skipped by budget' || inputs.write == 'true' && 'unconfirmed' || 'read-only' }}
+        CACHE_USAGE: ${{ steps.budget.outputs.usage }}
+        PREPARED: ${{ steps.prepare.outputs.ready }}
+        DURATION: ${{ steps.prepare.outputs.duration }}
+        ONLINE: ${{ steps.prepare.outputs.online }}
+        RETRIES: ${{ steps.prepare.outputs.retries }}
+        DOWNLOADS: ${{ steps.prepare.outputs.downloads }}
+      run: |
+        {
+          printf '### Gradle %s dependencies\n\n' "$GRADLE_PROFILE"
+          printf -- '- Modules: `%s`, %s, matched `%s`, %s bytes, publication %s\n' "$MODULES_KEY" "${MODULES_STATE:-unknown}" "${MODULES_MATCH:-none}" "${MODULES_BYTES:-unknown}" "$MODULES_PUBLICATION"
+          if [[ "$GRADLE_PROFILE" == baseline ]]; then
+            printf -- '- Primary IntelliJ SDK: `%s`, %s, %s bytes, publication %s\n' "$SDK_KEY" "${SDK_STATE:-unknown}" "${SDK_BYTES:-unknown}" "$SDK_PUBLICATION"
+          fi
+          if [[ -n "$CACHE_USAGE" ]]; then
+            printf -- '- Total cache usage before SDK publication: %s bytes\n' "$CACHE_USAGE"
+          fi
+          printf -- '- Offline preparation: %s (%s ms), online resolution: %s, retries: %s, Gradle download log entries: %s\n' "${PREPARED:-false}" "${DURATION:-unknown}" "${ONLINE:-unknown}" "${RETRIES:-0}" "${DOWNLOADS:-0}"
+        } >> "$GITHUB_STEP_SUMMARY"

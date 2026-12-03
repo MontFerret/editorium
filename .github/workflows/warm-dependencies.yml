@@ -1,0 +1,99 @@
+name: Warm dependencies
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'extensions/jetbrains/**/*.gradle'
+      - 'extensions/jetbrains/**/*.gradle.kts'
+      - 'extensions/jetbrains/**/gradle.properties'
+      - 'extensions/jetbrains/**/gradle/**'
+      - 'extensions/jetbrains/**/gradle.lockfile'
+      - 'extensions/jetbrains/**/buildSrc/**'
+      - 'extensions/jetbrains/**/build-logic/**'
+      - 'extensions/jetbrains/**/*.versions.toml'
+      - '.github/actions/dependency-cache/**'
+      - '.github/actions/gradle-dependencies/**'
+      - '.github/actions/gradle-wrapper/**'
+      - '.github/workflows/warm-dependencies.yml'
+      - 'tools/editorium/conformance_plan.go'
+      - 'tools/editorium/vscode.go'
+  schedule:
+    - cron: '17 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: warm-dependencies-main
+  cancel-in-progress: false
+
+jobs:
+  wrapper:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    outputs:
+      runners: ${{ steps.runners.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/go-dependencies
+        with:
+          prefetch-fixture: 'false'
+      - id: runners
+        name: Select supported CI platforms
+        shell: bash
+        run: |
+          matrix=$(go -C tools/editorium run . ci-qualification-runners)
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+      - name: Warm the verified Gradle wrapper archive
+        uses: ./.github/actions/gradle-wrapper
+        with:
+          stage: 'false'
+          write: 'true'
+
+  gradle:
+    needs: wrapper
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        runner: ${{ fromJSON(needs.wrapper.outputs.runners) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Warm JetBrains dependency inputs
+        uses: ./.github/actions/gradle-dependencies
+        with:
+          write: 'true'
+
+  usage:
+    if: always() && github.ref == 'refs/heads/main'
+    needs: [wrapper, gradle]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Report total repository cache usage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          printf '### Repository cache usage\n\n' >> "$GITHUB_STEP_SUMMARY"
+          if usage=$(gh api "/repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq '.active_caches_size_in_bytes'); then
+            printf '%s bytes across all refs and retained generations. Target 8,000,000,000 bytes.\n' "$usage" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'GitHub cache usage was unavailable.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi

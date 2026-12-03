@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/MontFerret/editorium/tools/editorium/internal/conformance"
@@ -23,6 +24,7 @@ func runConformanceWorker(ctx context.Context, root string, plan conformance.Pla
 	record := conformance.WorkerRecord{Run: plan.Run, Worker: id, Status: "blocked"}
 	began := time.Now()
 	record.CacheHits = conformanceCacheHits()
+	record.GradleDependencies = conformanceGradleDependencies()
 	defer func() {
 		if record.SetupMS == 0 {
 			record.SetupMS = time.Since(began).Milliseconds()
@@ -132,6 +134,22 @@ func runConformanceWorker(ctx context.Context, root string, plan conformance.Pla
 		}
 	}
 	return err
+}
+
+func conformanceGradleDependencies() *conformance.GradleDependencies {
+	cache := os.Getenv("EDITORIUM_GRADLE_CACHE_STATE")
+	if cache != "exact" && cache != "fallback" && cache != "miss" {
+		return nil
+	}
+	duration, err := strconv.ParseInt(os.Getenv("EDITORIUM_GRADLE_PREPARATION_MS"), 10, 64)
+	if err != nil || duration < 0 {
+		return nil
+	}
+	return &conformance.GradleDependencies{
+		Modules: cache, SDK: os.Getenv("EDITORIUM_GRADLE_SDK_CACHE_STATE"),
+		Wrapper: os.Getenv("EDITORIUM_GRADLE_WRAPPER_CACHE_STATE"), PreparationMS: duration,
+		Online: os.Getenv("EDITORIUM_GRADLE_PREPARATION_ONLINE") == "true",
+	}
 }
 
 func conformanceCacheHits() map[string]bool {

@@ -82,6 +82,21 @@ func execute(ctx context.Context, args []string) error {
 			return usageError("ci-refresh-ferretd-checksums accepts no arguments")
 		}
 		return refreshFerretdChecksums(ctx, root, nil)
+	case "ci-prefetch-ferretd-archives":
+		if len(args) != 1 {
+			return usageError("ci-prefetch-ferretd-archives accepts no arguments")
+		}
+		for _, target := range ferretdTargets {
+			if _, err := acquireFerretd(ctx, root, target, nil); err != nil {
+				return fmt.Errorf("acquire ferretd archive for %s: %w", target.ID, err)
+			}
+		}
+		return nil
+	case "ci-qualification-runners":
+		if len(args) != 1 {
+			return usageError("ci-qualification-runners accepts no arguments")
+		}
+		return printQualificationRunners()
 	case "ci-vscode-distribution":
 		if len(args) != 3 {
 			return usageError("ci-vscode-distribution requires an operation and a runner directory")

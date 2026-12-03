@@ -27,6 +27,8 @@ jobs:
         with:
           go-version-file: tools/editorium/go.mod
           cache: false
+      - name: Test CI dependency preparation
+        run: node --test .github/actions/gradle-dependencies/ci-cache.test.mjs
       - name: Plan validation for changed inputs
         id: plan
         shell: bash

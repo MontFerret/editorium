@@ -1,4 +1,5 @@
 import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.security.DigestInputStream
@@ -34,6 +35,7 @@ dependencies {
         intellijIdea("2026.2.0.1")
         bundledModule("intellij.platform.debugger")
         testFramework(TestFrameworkType.Platform)
+        pluginVerifier("1.411")
         zipSigner("0.1.45")
     }
 }
@@ -54,7 +56,7 @@ intellijPlatform {
             VerifyPluginTask.FailureLevel.SCHEDULED_FOR_REMOVAL_API_USAGES,
         )
         ides {
-            create(IntelliJPlatformType.IntellijIdea, "2026.2.0.1")
+            current()
             create(IntelliJPlatformType.IntellijIdea, "2026.3")
             create(IntelliJPlatformType.GoLand, "2026.2.4")
             create(IntelliJPlatformType.GoLand, "2026.3")
@@ -290,5 +292,48 @@ tasks.withType<PrepareSandboxTask>().matching { it.name == "prepareSandbox_confo
     from(providers.gradleProperty("conformancePayload")) {
         into(pluginName.map { "$it/ferretd" })
         filesMatching(listOf("darwin/**/ferretd", "linux/**/ferretd")) { permissions { unix("rwxr-xr-x") } }
+    }
+}
+
+// Read dependency inputs without scheduling any of their project producers.
+tasks.register("prepareCiDependencies") {
+    doLast {
+        val sdk = configurations.getByName("intellijPlatformDependencyArchive").singleFile
+        System.getenv("EDITORIUM_GRADLE_CI_SDK_FILE")?.let { File(it).writeText(sdk.absolutePath) }
+        for (name in listOf(
+            "compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath",
+            "kotlinCompilerClasspath", "intellijPluginVerifier", "marketplaceZipSigner",
+        )) {
+            configurations.getByName(name).resolve()
+        }
+        configurations.filter { it.isCanBeResolved && (it.name.startsWith("kotlinCompilerPluginClasspath") ||
+            it.name == "kotlinBuildToolsApiClasspath") }.forEach { it.resolve() }
+        for (name in listOf("test", "ferretdIntegrationTest", "conformanceTest")) {
+            val testTask = tasks.named<Test>(name).get()
+            testTask.classpath.files
+            testTask.javaLauncher.get()
+        }
+        tasks.named<PrepareSandboxTask>("prepareSandbox").get().runtimeClasspath.files
+    }
+}
+
+tasks.register("prepareCiSigningDependencies") {
+    doLast {
+        configurations.getByName("marketplaceZipSigner").resolve()
+        tasks.named<PrepareSandboxTask>("prepareSandbox").get().runtimeClasspath.files
+    }
+}
+
+tasks.register("prepareCiVerifierIdes") {
+    doLast {
+        val ides = tasks.named<VerifyPluginTask>("verifyPlugin").get().ides.files
+        check(ides.isNotEmpty() && ides.all { it.isDirectory }) { "Plugin Verifier requires local IDE installations" }
+        val primary = configurations.getByName("intellijPlatformDependency").singleFile
+        val productInfo = listOf("product-info.json", "Resources/product-info.json", "Contents/Resources/product-info.json")
+            .map(primary::resolve).first { it.isFile }
+        val product = JsonSlurper().parse(productInfo) as Map<*, *>
+        val expected = providers.gradleProperty("testIdeBuild").get()
+        val observed = "${product["productCode"]}-${product["buildNumber"]}"
+        check(observed == expected) { "Plugin Verifier primary IDE build is $observed, expected $expected" }
     }
 }

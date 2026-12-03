@@ -1,0 +1,66 @@
+name: Prepare the Gradle wrapper
+description: Restore, verify, and optionally stage the original Gradle distribution ZIP.
+inputs:
+  stage:
+    description: Stage the ZIP in the local wrapper download directory
+    default: 'true'
+  write:
+    description: Publish a verified ZIP from the central warming workflow
+    default: 'false'
+outputs:
+  state:
+    description: Distribution archive cache state
+    value: ${{ steps.restore.outputs.state }}
+runs:
+  using: composite
+  steps:
+    - id: identity
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/wrapper.mjs" identify
+    - id: restore
+      uses: ./.github/actions/dependency-cache
+      with:
+        key: ${{ steps.identity.outputs.key }}
+        path: ${{ steps.identity.outputs.path }}
+        cross-os: 'true'
+    - id: prepare
+      shell: bash
+      env:
+        WRAPPER_CACHE_HIT: ${{ steps.restore.outputs.hit }}
+        WRAPPER_STAGE: ${{ inputs.stage }}
+      run: node "$GITHUB_ACTION_PATH/wrapper.mjs" prepare
+    - name: Save the verified distribution ZIP
+      if: inputs.write == 'true' && steps.restore.outputs.hit != 'true'
+      uses: ./.github/actions/dependency-cache
+      with:
+        operation: save
+        write: 'true'
+        key: ${{ steps.identity.outputs.key }}
+        path: ${{ steps.identity.outputs.path }}
+        cross-os: 'true'
+    - id: published
+      if: inputs.write == 'true' && steps.restore.outputs.hit != 'true'
+      uses: ./.github/actions/dependency-cache
+      with:
+        operation: lookup
+        key: ${{ steps.identity.outputs.key }}
+        path: ${{ steps.identity.outputs.path }}
+        cross-os: 'true'
+    - name: Summarize wrapper preparation
+      if: always()
+      shell: bash
+      env:
+        CACHE_KEY: ${{ steps.identity.outputs.key }}
+        CACHE_STATE: ${{ steps.restore.outputs.state }}
+        PREPARED: ${{ steps.prepare.outcome }}
+        WRAPPER_RETRIES: ${{ steps.prepare.outputs.retries }}
+        WRAPPER_BYTES: ${{ steps.prepare.outputs.bytes }}
+        WRAPPER_DURATION: ${{ steps.prepare.outputs.duration }}
+        CACHE_PUBLICATION: ${{ steps.published.outputs.hit == 'true' && 'available' || steps.restore.outputs.hit == 'true' && 'already available' || inputs.write == 'true' && 'unconfirmed' || 'read-only' }}
+      run: |
+        {
+          printf '### Gradle wrapper\n\n'
+          printf -- '- Key: `%s` (%s)\n' "$CACHE_KEY" "$CACHE_STATE"
+          printf -- '- Preparation: %s (%s ms), %s retries, %s bytes\n' "$PREPARED" "${WRAPPER_DURATION:-unknown}" "${WRAPPER_RETRIES:-0}" "${WRAPPER_BYTES:-unknown}"
+          printf -- '- Publication: %s\n' "$CACHE_PUBLICATION"
+        } >> "$GITHUB_STEP_SUMMARY"
