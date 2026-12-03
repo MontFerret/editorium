@@ -699,12 +699,14 @@ check the worker status and setup steps first, then the attempt's failure phase
 and logs. Use a full workflow rerun for a fresh qualification attempt.
 
 Reproduce a specific case with `make test vscode SUITE=conformance CASE=debugger.frames-and-inspection`
-or replace `vscode` with `jetbrains`. To verify evidence with the checked-out
-revision, download the plan and worker artifacts and run:
+or replace `vscode` with `jetbrains`. To verify hosted evidence, check out
+the revision recorded in the plan. From the same workflow attempt, extract
+the plan into `.dist/conformance/plan/` and each worker artifact into its own
+subdirectory of `.dist/conformance/results/`. Run from the clean repository root:
 
 ```sh
 go -C tools/editorium run . conformance report \
-  --plan "$PWD/plan.json" --results "$PWD/worker-artifacts" \
+  --plan "$PWD/.dist/conformance/plan/plan.json" --results "$PWD/.dist/conformance/results" \
   --out "$PWD/.dist/conformance/verification" --require-pass
 ```
 
@@ -716,11 +718,11 @@ and required driver operations, and run the scenario through each affected
 native driver. Add a matching inventory row for each new contract. Keep
 editor-specific behavior in native tests.
 
-To onboard an integration, register its host adapter and test profile in the Go
-catalog. Declare the initial capability policy and implement the native driver
-operations for its applicable cases. Unavailable capabilities require an
-explicit policy disposition. The synthetic language-only test exercises this
-path without starting a debugger fixture.
+To onboard an integration, register its native operation handler, host adapter,
+and test profile in the Go catalog. Declare the initial capability policy and
+implement the native driver operations for its applicable cases. Unavailable
+capabilities require an explicit policy disposition. The synthetic language-only
+test exercises this path without starting a debugger fixture.
 
 ### Approval and rollout
 

@@ -201,11 +201,7 @@ func ValidatePolicy(cases []Case, policy Policy) error {
 				return fmt.Errorf("scenario %s observes undeclared contract %s", scenario.ID, contract)
 			}
 		}
-		requirement, err := scenarioRequirement(scenario, policy)
-		if err != nil {
-			return err
-		}
-		if requirement != Required {
+		if scenarioRequirement(scenario, policy) != Required {
 			continue
 		}
 		for _, observation := range scenario.Coverage() {
@@ -239,8 +235,8 @@ func validRequirement(requirement Requirement) bool {
 }
 
 // A scenario is executable only when every one of its prerequisite contracts is
-// applicable. Mixed required and unavailable contracts need a separate scenario.
-func scenarioRequirement(scenario Case, policy Policy) (Requirement, error) {
+// applicable. ValidatePolicy checks required aspects across runnable scenarios.
+func scenarioRequirement(scenario Case, policy Policy) Requirement {
 	requirement := Optional
 	var unavailable Requirement
 	for _, contract := range scenario.contracts {
@@ -256,12 +252,9 @@ func scenarioRequirement(scenario Case, policy Policy) (Requirement, error) {
 		}
 	}
 	if unavailable == "" {
-		return requirement, nil
+		return requirement
 	}
-	if requirement == Required {
-		return "", fmt.Errorf("scenario %s mixes required and unavailable contracts", scenario.ID)
-	}
-	return unavailable, nil
+	return unavailable
 }
 
 func (c Case) NeedsWire() bool { return c.wire || c.runtime != nil }

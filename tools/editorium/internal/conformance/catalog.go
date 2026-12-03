@@ -4,6 +4,7 @@ package conformance
 type Case struct {
 	ID                           string
 	contracts, files, operations []string
+	applications                 []string // mandatory named Wire fixtures
 	language                     func(*languageSession) error
 	execution                    func(*executionSession) error
 	runtime                      func(*runtimeSession) error

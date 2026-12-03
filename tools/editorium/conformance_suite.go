@@ -20,15 +20,11 @@ func runConformanceSuite(ctx context.Context, root string, editors []string) err
 	if !conformance.Matches(selection) {
 		return fmt.Errorf("no conformance case matches %q", selection)
 	}
-	return runLocalConformance(ctx, root, editors, selection, false)
+	return runLocalConformance(ctx, root, editors, conformance.Plan{Profile: conformance.Development, Selection: selection})
 }
 
-func runLocalConformance(ctx context.Context, root string, editors []string, selection string, preflight bool) error {
-	profile := conformance.Development
-	if preflight {
-		profile = conformance.Release
-	}
-	plan, err := buildConformancePlan(ctx, root, profile, editors, selection, preflight)
+func runLocalConformance(ctx context.Context, root string, editors []string, plan conformance.Plan) error {
+	plan, err := buildConformancePlan(ctx, root, editors, plan)
 	if err != nil {
 		return err
 	}
@@ -36,7 +32,7 @@ func runLocalConformance(ctx context.Context, root string, editors []string, sel
 	if err := os.MkdirAll(base, 0700); err != nil {
 		return err
 	}
-	directory, err := os.MkdirTemp(base, string(profile)+"-")
+	directory, err := os.MkdirTemp(base, string(plan.Profile)+"-")
 	if err != nil {
 		return err
 	}

@@ -52,7 +52,7 @@ func runConformanceCommand(ctx context.Context, root string, args []string) erro
 		if err != nil {
 			return err
 		}
-		plan, err := buildConformancePlan(ctx, root, conformance.Profile(*profile), editors, *selection, false)
+		plan, err := buildConformancePlan(ctx, root, editors, conformance.Plan{Profile: conformance.Profile(*profile), Selection: *selection})
 		if err != nil {
 			return err
 		}

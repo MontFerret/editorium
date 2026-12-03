@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -99,13 +100,14 @@ func TestQualificationEvidenceOutcomes(t *testing.T) {
 		{"missing operation", func(r *result, _ fstest.MapFS) {
 			r.Outcome, r.FailurePhase, r.Error = "not implemented", "driver", "required operation absent"
 		}, false, NotImplemented},
+		{"empty bridge", func(_ *result, fs fstest.MapFS) { fs["attempt/bridge.log"].Data = nil }, false, Failed},
 		{"missing evidence", func(_ *result, fs fstest.MapFS) { delete(fs, "attempt/bridge.log") }, false, Failed},
 		{"cleanup failed", func(r *result, _ fstest.MapFS) { r.Cleanup["editor harness 7"] = "still running" }, false, Failed},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			record := testPassingResult(plan, scenario)
 			files := fstest.MapFS{
-				"attempt/result.json": {}, "attempt/editor.log": {}, "attempt/bridge.log": {},
+				"attempt/result.json": {}, "attempt/editor.log": {}, "attempt/bridge.log": {Data: []byte("> 1 shutdown\n< {\"id\":1,\"result\":{}}\n")},
 				"worker.json": evidenceJSON(t, WorkerRecord{Run: plan.Run, Worker: "worker", Status: "complete"}),
 			}
 			if test.change != nil {
@@ -137,7 +139,7 @@ func TestQualificationGapsAndObservation(t *testing.T) {
 	}
 	result := testPassingResult(plan, Select("language.format")[0])
 	files := fstest.MapFS{
-		"attempt/result.json": evidenceJSON(t, result), "attempt/editor.log": {}, "attempt/bridge.log": {},
+		"attempt/result.json": evidenceJSON(t, result), "attempt/editor.log": {}, "attempt/bridge.log": {Data: []byte("> 1 shutdown\n< {\"id\":1,\"result\":{}}\n")},
 		"worker.json": evidenceJSON(t, WorkerRecord{Run: plan.Run, Worker: "worker", Status: "complete"}),
 	}
 	report, err := Aggregate(plan, files, Select(""), true)
@@ -197,5 +199,146 @@ func TestQualificationOptionalFailureAndCancelledWorker(t *testing.T) {
 	report, err = Aggregate(plan, fstest.MapFS{}, Select(""), true, HostedJob{Name: "vscode / Test (ubuntu-24.04)", Status: "completed", Conclusion: "cancelled"})
 	if err != nil || report.GatePassed || report.Workers[0].Status != "cancelled" || report.Cells[0].Outcome != NotExecuted {
 		t.Fatalf("cancelled worker misclassified: %v, %v", report.Workers, err)
+	}
+}
+
+func TestLimitedDiscoveryProfile(t *testing.T) {
+	policy := Policy{Default: Inapplicable, Requirements: map[string]Requirement{"runtime.discover": Required, "debugger.breakpoint": Planned}}
+	registry := Select("")
+	plan, err := GeneratePlan(testQualificationPlan(PullRequest), map[string]Policy{"editor": policy}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cell := range plan.Cells {
+		if cell.Execute != (cell.Case == "runtime.discover") || cell.Case == CaseID && cell.Outcome != NotImplemented {
+			t.Fatalf("incorrect discovery profile disposition: %+v", cell)
+		}
+	}
+	var mixedOnly []Case
+	for _, scenario := range registry {
+		if scenario.ID != "runtime.discover" {
+			mixedOnly = append(mixedOnly, scenario)
+		}
+	}
+	if err := ValidatePolicy(mixedOnly, policy); err == nil || !strings.Contains(err.Error(), "runtime.discover lacks shared coverage") {
+		t.Fatalf("expected missing standalone discovery coverage, got %v", err)
+	}
+}
+
+func TestWireApplicationEvidence(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		damage func(*runtimeEvidence, map[string]string, fstest.MapFS)
+		want   string
+	}{
+		{"intact", nil, ""},
+		{"trace", func(_ *runtimeEvidence, _ map[string]string, f fstest.MapFS) { delete(f, "wire-B.log") }, "wire-B.log"},
+		{"empty trace", func(_ *runtimeEvidence, _ map[string]string, f fstest.MapFS) { f["wire-B.log"].Data = nil }, "wire-B.log"},
+		{"cleanup", func(_ *runtimeEvidence, c map[string]string, _ fstest.MapFS) { delete(c, "Wire application B (2)") }, "cleanup for Wire application B (2)"},
+		{"swapped traces", func(_ *runtimeEvidence, _ map[string]string, f fstest.MapFS) { f["wire-B.log"] = f["wire-A.log"] }, "wire-B.log lacks Wire readiness"},
+		{"wrong PID", func(r *runtimeEvidence, _ map[string]string, _ fstest.MapFS) { r.Applications[1].PID = 3 }, "cleanup for Wire application B (3)"},
+		{"record", func(r *runtimeEvidence, _ map[string]string, _ fstest.MapFS) { r.Applications = r.Applications[:1] }, "required Wire application B"},
+		{"all B evidence", func(r *runtimeEvidence, c map[string]string, f fstest.MapFS) {
+			r.Applications = r.Applications[:1]
+			delete(c, "Wire application B (2)")
+			delete(f, "wire-B.log")
+		}, "required Wire application B"},
+		{"orphaned replacement", func(_ *runtimeEvidence, _ map[string]string, f fstest.MapFS) {
+			f["wire-replacement.log"] = f["wire-B.log"]
+		}, "application record for wire-replacement.log"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			scenario := Select("runtime.discover")[0]
+			r := testPassingResult(testQualificationPlan(Development), scenario)
+			r.Runtime = &runtimeEvidence{Catalogs: []runtimeCatalog{{Default: "App"}}}
+			files := fstest.MapFS{"editor.log": {}, "bridge.log": {Data: []byte("> 1 shutdown\n< {\"id\":1,\"result\":{}}\n")}}
+			for i, name := range []string{"A", "B"} {
+				app := &runtimeApplicationEvidence{Name: name, Endpoint: "loopback-" + name, PID: i + 1, Events: []wireEvent{{Event: "ready"}}}
+				r.Runtime.Applications = append(r.Runtime.Applications, app)
+				r.Cleanup[fmt.Sprintf("Wire application %s (%d)", name, app.PID)] = "closed"
+				files["wire-"+name+".log"] = &fstest.MapFile{Data: []byte(fmt.Sprintf(`{"event":"ready","endpoint":%q}`, app.Endpoint))}
+			}
+			if test.damage != nil {
+				test.damage(r.Runtime, r.Cleanup, files)
+			}
+			err := validatePassingEvidence(files, scenario, r)
+			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
+				t.Fatalf("got %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestRequiredLocalGaps(t *testing.T) {
+	for _, accepted := range []bool{false, true} {
+		plan := testQualificationPlan(Development)
+		plan.RequiredOnly = true
+		policy := Policy{Default: Inapplicable, Requirements: map[string]Requirement{"language.format": Required, "runtime.retry": Required}}
+		if accepted {
+			policy.Exceptions = []Exception{{Contract: "runtime.retry", Editor: "editor", Version: "profile", Platform: "linux/amd64", Reason: "documented gap", Evidence: "native test", Reconsider: "shared retry"}}
+		}
+		plan, err := GeneratePlan(plan, map[string]Policy{"editor": policy}, Select(""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := fstest.MapFS{
+			"attempt/result.json": evidenceJSON(t, testPassingResult(plan, Select("language.format")[0])),
+			"attempt/editor.log":  {}, "attempt/bridge.log": {Data: []byte("> 1 shutdown\n< {\"id\":1,\"result\":{}}\n")},
+			"worker.json": evidenceJSON(t, WorkerRecord{Run: plan.Run, Worker: "worker", Status: "complete"}),
+		}
+		report, err := Aggregate(plan, files, Select(""), true)
+		if err != nil || report.GatePassed != accepted {
+			t.Fatalf("exception %t: gate %t, error %v", accepted, report.GatePassed, err)
+		}
+	}
+}
+
+func TestRuntimeDebuggerLaunchEvidence(t *testing.T) {
+	trace := `> 1 launch
+< {"id":1,"result":{"outcome":"rejected"}}
+> 2 launch
+< {"event":"stopped","session":"session"}
+< {"id":2,"result":{"session":"session","pid":37}}
+> 3 shutdown
+< {"id":3,"result":{}}
+`
+	files := fstest.MapFS{"bridge.log": {Data: []byte(trace)}}
+	scenario := Case{runtime: runtimeUnavailable}
+	r := result{Runtime: &runtimeEvidence{Debug: []runtimeDebugEvidence{{Launch: launch{Session: "session", PID: 37}, Exited: 37}}}}
+	if err := validateLaunchEvidence(files, scenario, r); err != nil {
+		t.Fatal(err)
+	}
+	r.Runtime.Debug[0].Exited = 19
+	if err := validateLaunchEvidence(files, scenario, r); err == nil {
+		t.Fatal("accepted another adapter's exit")
+	}
+	r.Runtime.Debug = nil
+	if err := validateLaunchEvidence(files, scenario, r); err == nil {
+		t.Fatal("accepted missing successful Debug launch")
+	}
+}
+
+func TestHostLossRequiresDistinctReplacement(t *testing.T) {
+	scenario := Select("debugger.suspended-host-loss")[0]
+	files := fstest.MapFS{}
+	var apps []*runtimeApplicationEvidence
+	cleanup := map[string]string{}
+	for i, name := range []string{"A", "B", "replacement"} {
+		endpoint := "reused"
+		if name == "replacement" {
+			endpoint = "fresh"
+		}
+		app := &runtimeApplicationEvidence{Name: name, PID: i + 1, Endpoint: endpoint, Events: []wireEvent{{Event: "ready", Endpoint: endpoint}}}
+		apps = append(apps, app)
+		files["wire-"+name+".log"] = &fstest.MapFile{Data: []byte(fmt.Sprintf(`{"event":"ready","endpoint":%q}`, endpoint))}
+		cleanup[fmt.Sprintf("Wire application %s (%d)", name, app.PID)] = "closed"
+	}
+	if err := validateApplicationEvidence(files, scenario, apps, cleanup); err != nil {
+		t.Fatal(err)
+	}
+	delete(files, "wire-replacement.log")
+	delete(cleanup, "Wire application replacement (3)")
+	if err := validateApplicationEvidence(files, scenario, apps[:2], cleanup); err == nil || !strings.Contains(err.Error(), "required Wire application replacement") {
+		t.Fatalf("accepted missing recovery fixture: %v", err)
 	}
 }

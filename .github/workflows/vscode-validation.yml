@@ -178,6 +178,7 @@ jobs:
     needs:
       - distribution-targets
       - editor-packages
+    if: ${{ !cancelled() && needs.distribution-targets.result == 'success' && needs.editor-packages.result == 'success' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.distribution-targets.outputs.matrix) }}
@@ -237,10 +238,11 @@ jobs:
         if: always() && matrix.target == 'linux-x64'
         uses: actions/upload-artifact@v4
         with:
-          name: installed-vscode-linux-x64-${{ github.run_attempt }}
+          name: installed-vscode-linux-x64
+          overwrite: true
           path: .dist/installed-vscode/acceptance.json
           include-hidden-files: true
-          if-no-files-found: warn
+          if-no-files-found: error
 
       - name: Upload target VSIX
         uses: actions/upload-artifact@v4

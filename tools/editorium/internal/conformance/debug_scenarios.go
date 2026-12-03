@@ -16,9 +16,12 @@ func debuggerCases() []Case {
 		}
 	}
 	wire := func(id string, contracts []string, file string, run func(*debugSession) error, extra ...string) Case {
-		return add(id, contracts, true, file, run, append([]string{"configure", "discover", "select"}, extra...)...)
+		c := add(id, contracts, true, file, run, append([]string{"configure", "discover", "select"}, extra...)...)
+		c.applications = []string{"A"}
+		return c
 	}
 	loss := wire("suspended-host-loss", []string{"debugger.suspended-host-loss", "debugger.lifecycle"}, "breakpoint-inspection.fql", debugHostLoss, "runtime.reload")
+	loss.applications = []string{"A", "B"}
 	loss.files = append(loss.files, dir+"recovered.fql")
 	loss = loss.observing("debugger.lifecycle", 1)
 	return []Case{

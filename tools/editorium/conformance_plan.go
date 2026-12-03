@@ -18,8 +18,8 @@ import (
 
 var commitHash = regexp.MustCompile("^[0-9a-f]{40}$")
 
-func buildConformancePlan(ctx context.Context, root string, profile conformance.Profile, editors []string, selection string, preflight bool) (conformance.Plan, error) {
-	plan := conformance.Plan{Profile: profile, Selection: selection, Preflight: preflight, Run: qualificationRunID()}
+func buildConformancePlan(ctx context.Context, root string, editors []string, plan conformance.Plan) (conformance.Plan, error) {
+	plan.Run = qualificationRunID()
 	if plan.Run == "" {
 		plan.Run = rand.Text()
 	}
@@ -37,10 +37,10 @@ func buildConformancePlan(ctx context.Context, root string, profile conformance.
 		return plan, err
 	}
 	plan.WorkingCopy = status != ""
-	if plan.WorkingCopy && profile != conformance.Development && !preflight {
+	if plan.WorkingCopy && plan.Profile != conformance.Development && !plan.Preflight {
 		return plan, fmt.Errorf("hosted qualification requires a clean checkout")
 	}
-	if preflight {
+	if plan.Preflight {
 		plan.Proposal, err = conformanceProposal(ctx, root)
 		if err != nil {
 			return plan, err
@@ -50,9 +50,9 @@ func buildConformancePlan(ctx context.Context, root string, profile conformance.
 	if err != nil {
 		return plan, err
 	}
-	plan.NoChanges = len(editors) == 0 && profile == conformance.PullRequest
+	plan.NoChanges = len(editors) == 0 && plan.Profile == conformance.PullRequest
 	platforms := qualificationHosts()
-	local := profile == conformance.Development || preflight
+	local := plan.Profile == conformance.Development || plan.Preflight
 	if local {
 		host, err := detectHostFerretdTarget(runtime.GOOS, runtime.GOARCH)
 		if err != nil {

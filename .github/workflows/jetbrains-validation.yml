@@ -172,7 +172,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: jetbrains-tests-${{ matrix.os }}-${{ github.run_attempt }}
+          name: jetbrains-tests-${{ matrix.ID }}-${{ github.run_attempt }}
           path: extensions/jetbrains/build/reports/tests/
 
   package:

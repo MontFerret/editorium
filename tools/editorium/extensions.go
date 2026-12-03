@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/MontFerret/editorium/tools/editorium/internal/conformance"
 )
 
 func extensionNames() []string {
@@ -63,21 +65,18 @@ func runExtensions(ctx context.Context, root, operation string, names []string) 
 
 	for _, name := range names {
 		fmt.Printf("Running %s for extension %q\n", operation, name)
-		switch name {
-		case "jetbrains":
-			if err := runJetBrainsOperation(ctx, root, operation); err != nil {
-				return err
-			}
-		case "vscode":
-			if err := runVSCodeOperation(ctx, root, operation); err != nil {
-				return err
-			}
+		integration, _ := conformanceAdapter(name)
+		if integration.Native == nil {
+			return fmt.Errorf("extension %q does not implement %s", name, operation)
+		}
+		if err := integration.Native(ctx, root, operation); err != nil {
+			return err
 		}
 	}
 
 	if operation == "test" && suite == "" {
 		if editors := enforcedConformanceEditors(names); len(editors) != 0 {
-			return runLocalConformance(ctx, root, editors, "", false)
+			return runLocalConformance(ctx, root, editors, conformance.Plan{Profile: conformance.Development, RequiredOnly: true})
 		}
 	}
 

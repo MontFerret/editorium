@@ -14,6 +14,8 @@ import (
 	"syscall"
 
 	"golang.org/x/mod/semver"
+
+	"github.com/MontFerret/editorium/tools/editorium/internal/conformance"
 )
 
 const (
@@ -252,7 +254,7 @@ func validateReleaseBuild(ctx context.Context, root, extension string) error {
 	}
 
 	if len(enforcedConformanceEditors([]string{extension})) != 0 {
-		if err := runLocalConformance(ctx, root, []string{extension}, "", true); err != nil {
+		if err := runLocalConformance(ctx, root, []string{extension}, conformance.Plan{Profile: conformance.Release, Preflight: true}); err != nil {
 			return err
 		}
 	}

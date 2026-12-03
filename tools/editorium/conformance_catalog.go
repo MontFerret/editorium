@@ -16,6 +16,7 @@ type conformanceIntegration struct {
 	Policy   func() conformance.Policy
 	Name     string
 	Profile  func(string) (string, string, error)
+	Native   func(context.Context, string, string) error
 	Prepare  func(context.Context, string) error
 	Host     func(string, string, ferretdTarget, acquiredFerretd) (conformance.Host, error)
 	Enforced bool
@@ -24,6 +25,7 @@ type conformanceIntegration struct {
 var conformanceIntegrations = []conformanceIntegration{
 	{
 		Name:     "jetbrains",
+		Native:   runJetBrainsOperation,
 		JobLabel: "Test",
 		Policy:   func() conformance.Policy { return commonConformancePolicy("jetbrains", "2026.2.0.1@IU-262.8665.337") },
 		Profile:  jetbrainsConformanceProfile,
@@ -32,6 +34,7 @@ var conformanceIntegrations = []conformanceIntegration{
 	},
 	{
 		Name:     "vscode",
+		Native:   runVSCodeOperation,
 		JobLabel: "Test VS Code",
 		Policy: func() conformance.Policy {
 			return commonConformancePolicy("vscode", "1.95.0@912bb683695358a54ae0c670461738984cbb5b95")

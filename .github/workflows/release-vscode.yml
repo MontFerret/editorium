@@ -105,7 +105,7 @@ jobs:
       - name: Download installed acceptance evidence
         uses: actions/download-artifact@v4
         with:
-          name: installed-vscode-linux-x64-${{ github.run_attempt }}
+          name: installed-vscode-linux-x64
           path: installed-acceptance
 
       - name: Verify the installed artifact digest

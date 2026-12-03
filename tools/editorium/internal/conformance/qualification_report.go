@@ -149,7 +149,7 @@ func Aggregate(plan Plan, evidence fs.FS, cases []Case, strict bool, jobs ...Hos
 			}
 		}
 		report.Cells = append(report.Cells, row)
-		if cell.Requirement != Required || cell.Exception != nil || !cell.Execute && (cell.Case != "" || plan.Profile == Development) {
+		if cell.Requirement != Required || cell.Exception != nil || !cell.Execute && (cell.Case != "" || plan.Profile == Development && !plan.RequiredOnly) {
 			continue
 		}
 		if row.Outcome != Passed {
@@ -200,23 +200,15 @@ func validateAttempt(r result, path string, plan Plan, worker Worker, scenario C
 	if !hasClosedResource(r.Cleanup, "editor harness ") ||
 		scenario.ID == "language.lifecycle" && r.Cleanup["workspace language server"] != "closed" ||
 		scenario.runtime != nil && r.Cleanup["runtime ownership"] != "closed" ||
-		scenario.NeedsWire() && !hasClosedResource(r.Cleanup, "Wire host ") && !hasClosedResource(r.Cleanup, "Wire application ") {
+		scenario.ID == "runtime.unavailable" && r.Cleanup["unavailable runtime endpoint"] != "closed" ||
+		scenario.wire && scenario.debugger == nil && !hasClosedResource(r.Cleanup, "Wire host ") {
 		return fmt.Errorf("passing result lacks required owned-resource cleanup evidence")
 	}
-	required := []string{"editor.log", "bridge.log"}
-	if scenario.wire && scenario.debugger == nil {
-		required = append(required, "wire.log")
+	attempt, err := fs.Sub(files, dir)
+	if err != nil {
+		return err
 	}
-	for _, name := range required {
-		if !slices.Contains(r.EvidenceFiles, name) {
-			return fmt.Errorf("missing required evidence reference %s", name)
-		}
-		stat, err := fs.Stat(files, dir+"/"+name)
-		if err != nil || !stat.Mode().IsRegular() {
-			return fmt.Errorf("missing or invalid required evidence file %s", name)
-		}
-	}
-	return nil
+	return validatePassingEvidence(attempt, scenario, r)
 }
 
 func hasClosedResource(cleanup map[string]string, prefix string) bool {

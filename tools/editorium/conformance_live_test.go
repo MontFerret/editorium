@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/MontFerret/editorium/tools/editorium/internal/conformance"
 )
 
 func TestEditorConformance(t *testing.T) {
@@ -17,7 +19,7 @@ func TestEditorConformance(t *testing.T) {
 	if selection := os.Getenv("EDITORIUM_TEST_EDITORS"); selection != "" {
 		editors = strings.Split(selection, ",")
 	}
-	if err := runLocalConformance(t.Context(), root, editors, os.Getenv("CASE"), false); err != nil {
+	if err := runLocalConformance(t.Context(), root, editors, conformance.Plan{Profile: conformance.Development, Selection: os.Getenv("CASE")}); err != nil {
 		t.Fatal(err)
 	}
 }

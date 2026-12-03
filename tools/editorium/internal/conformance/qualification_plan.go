@@ -48,6 +48,7 @@ type Plan struct {
 	Run, Revision, Protocol, DaemonVersion, Selection string
 	Profile                                           Profile
 	Preflight, WorkingCopy, NoChanges                 bool
+	RequiredOnly                                      bool `json:",omitempty"`
 	Workers                                           []Worker
 	Cells                                             []Cell
 }
@@ -73,7 +74,7 @@ func GeneratePlan(plan Plan, policies map[string]Policy, cases []Case) (Plan, er
 			exceptions[exception.Contract] = exception
 		}
 		for _, scenario := range cases {
-			requirement, _ := scenarioRequirement(scenario, policy)
+			requirement := scenarioRequirement(scenario, policy)
 			cell := Cell{Worker: worker.ID, Case: scenario.ID, Requirement: requirement}
 			switch requirement {
 			case Inapplicable, EditorSpecific:
@@ -81,7 +82,7 @@ func GeneratePlan(plan Plan, policies map[string]Policy, cases []Case) (Plan, er
 			case Planned:
 				cell.Outcome, cell.Reason = NotImplemented, "product capability planned in central policy"
 			default:
-				cell.Execute = selectedCase(plan.Selection, scenario.ID) && (requirement == Required || plan.Profile == Development)
+				cell.Execute = selectedCase(plan.Selection, scenario.ID) && (requirement == Required || plan.Profile == Development && !plan.RequiredOnly)
 				if !cell.Execute {
 					cell.Outcome, cell.Reason = NotExecuted, "outside the selected profile or case filter"
 				}
@@ -94,7 +95,10 @@ func GeneratePlan(plan Plan, policies map[string]Policy, cases []Case) (Plan, er
 				continue
 			}
 			if slices.ContainsFunc(cases, func(c Case) bool {
-				return slices.ContainsFunc(c.Coverage(), func(v Coverage) bool { return v.Contract == behavior.ID && len(v.Aspects) != 0 })
+				status := scenarioRequirement(c, policy)
+				return (status == Required || status == Optional) && slices.ContainsFunc(c.Coverage(), func(v Coverage) bool {
+					return v.Contract == behavior.ID && len(v.Aspects) != 0
+				})
 			}) && requirement != Planned {
 				continue
 			}
@@ -132,6 +136,9 @@ func (p Plan) Validate() error {
 	}
 	if p.Selection != "" && p.Profile != Development || p.Preflight && p.Profile != Release || p.WorkingCopy && !p.Preflight && p.Profile != Development {
 		return fmt.Errorf("invalid filter, preflight or working-copy setting for %s", p.Profile)
+	}
+	if p.RequiredOnly && (p.Profile != Development || p.Selection != "") {
+		return fmt.Errorf("required-only development must use the full local scope")
 	}
 	if p.NoChanges {
 		if p.Profile != PullRequest || len(p.Workers) != 0 || len(p.Cells) != 0 {
