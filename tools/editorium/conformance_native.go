@@ -26,17 +26,18 @@ func runConformanceNative(ctx context.Context, root string, plan conformance.Pla
 		environment = append(environment, "FERRET_TEST_PASSIVE_HOST_LOSS=1")
 	}
 	if worker.Platform != runtime.GOOS+"/"+runtime.GOARCH {
-		return nativeWithoutEvidence(ctx, root, adapter, environment, fmt.Errorf("worker %s does not match the host", id))
+		err := fmt.Errorf("worker %s does not match the host", id)
+		return errors.Join(err, nativeWithoutEvidence(ctx, root, adapter, environment, err))
 	}
 	if err := validateConformancePlanInputs(ctx, root, plan); err != nil {
 		return nativeWithoutEvidence(ctx, root, adapter, environment, err)
 	}
 	if err := os.MkdirAll(workerDirectory, 0700); err != nil {
-		return nativeWithoutEvidence(ctx, root, adapter, environment, err)
+		return errors.Join(err, nativeWithoutEvidence(ctx, root, adapter, environment, err))
 	}
 	reports, err := os.MkdirTemp(workerDirectory, "native-")
 	if err != nil {
-		return nativeWithoutEvidence(ctx, root, adapter, environment, err)
+		return errors.Join(err, nativeWithoutEvidence(ctx, root, adapter, environment, err))
 	}
 	record := conformance.NativeRecord{Profile: plan.Profile, SchemaVersion: conformance.SchemaVersion, Run: plan.Run, Revision: plan.Revision, Protocol: plan.Protocol, DaemonVersion: plan.DaemonVersion, Worker: worker, Outcome: conformance.Passed}
 	environment = append(environment, "EDITORIUM_NATIVE_REPORTS="+reports)
@@ -54,18 +55,13 @@ func runConformanceNative(ctx context.Context, root string, plan conformance.Pla
 	}
 	record.DurationMS = time.Since(start).Milliseconds()
 
-	hashes, err := conformance.NativeReportDigests(os.DirFS(reports), plan, id)
-	record.Reports = hashes
-	// A complete native report can establish a missing, skipped or failed mandatory test.
-	nativeErr = errors.Join(nativeErr, conformance.RequiredNativeTests(os.DirFS(reports), plan, record))
-	if problem := errors.Join(nativeErr, err); problem != nil {
-		record.Outcome, record.Detail = conformance.Failed, problem.Error()
-		fmt.Fprintln(os.Stderr, problem)
+	files := os.DirFS(reports)
+	record.Reports, err = conformance.NativeReportDigests(files, plan, id)
+	nativeErr = errors.Join(nativeErr, err, conformance.RequiredNativeTests(files, plan, record))
+	if nativeErr != nil {
+		record.Outcome, record.Detail = conformance.Failed, nativeErr.Error()
 	}
-	if writeErr := writeQualificationJSON(filepath.Join(reports, "native.json"), record); writeErr != nil {
-		fmt.Fprintln(os.Stderr, "Cannot retain native evidence:", writeErr)
-	}
-	return nativeErr
+	return errors.Join(nativeErr, writeQualificationJSON(filepath.Join(reports, "native.json"), record))
 }
 
 func verifyNativeDaemon(worker conformance.Worker, version string, actual acquiredFerretd) error {

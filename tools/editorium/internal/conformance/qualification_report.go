@@ -154,20 +154,19 @@ func Aggregate(plan Plan, evidence fs.FS, cases []Case, strict bool, jobs ...Hos
 	for _, worker := range plan.Workers {
 		record, ok := workers[worker.ID]
 		if !ok {
-			record = missingWorker(plan.Run, worker, jobs)
-			workers[worker.ID] = record
+			record = WorkerRecord{Run: plan.Run, Worker: worker.ID, Status: "missing", Detail: "Worker completion record did not arrive"}
 		}
 		record.Native = nil
 		if suite, exists := native[worker.ID]; exists {
 			record.Native = &suite
 		}
-		for _, job := range jobs {
-			if job.Name == worker.JobName || strings.HasSuffix(job.Name, " / "+worker.JobName) {
-				if job.Conclusion != "success" && record.Status == "complete" {
-					record.Status, record.Detail = "blocked", "hosted worker ended "+job.Status+" "+job.Conclusion
-				}
+		if plan.Profile != Development && !plan.Preflight {
+			if status, detail := hostedWorkerStatus(plan.Run, worker.JobName, jobs); status != "complete" {
+				record.Status = status
+				record.Detail = strings.TrimSpace(record.Detail + " " + detail)
 			}
 		}
+		workers[worker.ID] = record
 		report.Workers = append(report.Workers, record)
 	}
 	report.Qualified = len(report.Problems) == 0 && !plan.NoChanges && plan.Profile != Development && !plan.Preflight

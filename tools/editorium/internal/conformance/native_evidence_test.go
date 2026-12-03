@@ -55,7 +55,7 @@ func TestNativeGapQualification(t *testing.T) {
 				}
 			}
 			for _, strict := range []bool{false, true} {
-				report, err := Aggregate(plan, files, Select(""), strict)
+				report, err := Aggregate(plan, files, Select(""), strict, testHostedJob())
 				if err != nil || report.Qualified != test.pass || report.GatePassed != (test.pass || !strict) {
 					t.Fatalf("strict %t: qualified %t, gate %t, %v, %v", strict, report.Qualified, report.GatePassed, report.Problems, err)
 				}
@@ -64,7 +64,7 @@ func TestNativeGapQualification(t *testing.T) {
 						t.Fatalf("incorrect gap disposition %+v", cell)
 					}
 				}
-				again, err := Aggregate(plan, files, Select(""), strict)
+				again, err := Aggregate(plan, files, Select(""), strict, testHostedJob())
 				a, _ := json.Marshal(report)
 				b, _ := json.Marshal(again)
 				if err != nil || !bytes.Equal(a, b) || summaryMarkdown(report) != summaryMarkdown(again) || coverageMarkdown(report) != coverageMarkdown(again) || conformanceMarkdown(report) != conformanceMarkdown(again) {
@@ -170,17 +170,17 @@ func TestKnownSkipStillFailsNativeWhenSiblingReportMissing(t *testing.T) {
 func TestLanguageTraceRejectsUnopenedOrClosedDocument(t *testing.T) {
 	open := make(map[string]observation)
 	original := json.RawMessage(`{"handle":"1","uri":"file:///a","path":"/a","revision":"1","language":"Ferret"}`)
-	if err := validateLanguageReply("document.open", original, open); err != nil {
+	if err := validateLanguageReply("document.open", original, open, nil); err != nil {
 		t.Fatal(err)
 	}
 	wrong := json.RawMessage(`{"handle":"2","uri":"file:///a","path":"/a","revision":"1"}`)
-	if err := validateLanguageReply("document.read", wrong, open); err == nil {
+	if err := validateLanguageReply("document.read", wrong, open, nil); err == nil {
 		t.Fatal("unopened handle accepted")
 	}
-	if err := validateLanguageReply("document.close", original, open); err != nil {
+	if err := validateLanguageReply("document.close", original, open, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateLanguageReply("document.read", original, open); err == nil {
+	if err := validateLanguageReply("document.read", original, open, nil); err == nil {
 		t.Fatal("closed handle accepted")
 	}
 }

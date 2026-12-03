@@ -71,10 +71,8 @@ func (s *languageSession) document(method string, d observation, args map[string
 	args["revision"] = d.Revision
 	out := s.call(method, args)
 	s.require(out.Handle == d.Handle && out.URI == d.URI && out.Path == d.Path && out.Revision != "", "%s returned a different document: %+v", method, out)
-	switch method {
-	case "document.edit", "format", "completion.accept", "document.save":
-	default:
-		s.require(d.Revision == out.Revision, "stale %s observation: got revision %q, want %q", method, out.Revision, d.Revision)
+	if s.err == nil {
+		s.err = checkDocumentRevision(method, d.Revision, out.Revision)
 	}
 	return out
 }

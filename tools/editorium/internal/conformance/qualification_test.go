@@ -117,7 +117,7 @@ func TestQualificationEvidenceOutcomes(t *testing.T) {
 			if _, present := files["attempt/result.json"]; present {
 				files["attempt/result.json"] = evidenceJSON(t, record)
 			}
-			report, err := Aggregate(plan, files, Select(""), true)
+			report, err := Aggregate(plan, files, Select(""), true, testHostedJob())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -143,26 +143,30 @@ func TestQualificationGapsAndObservation(t *testing.T) {
 		"attempt/result.json": evidenceJSON(t, result), "attempt/editor.log": {}, "attempt/bridge.log": {Data: languageFormatTrace()},
 		"worker.json": evidenceJSON(t, WorkerRecord{Run: plan.Run, Worker: "worker", Status: "complete"}),
 	}
-	report, err := Aggregate(plan, files, Select(""), true)
+	report, err := Aggregate(plan, files, Select(""), true, testHostedJob())
 	if err != nil || report.Qualified || report.GatePassed {
 		t.Fatalf("gap qualified without native evidence: %+v %v", report, err)
 	}
 	addNativeFixture(t, plan, files)
-	report, err = Aggregate(plan, files, Select(""), true)
+	report, err = Aggregate(plan, files, Select(""), true, testHostedJob())
 	if err != nil || !report.GatePassed || !report.Qualified {
 		t.Fatalf("approved gap did not qualify: %+v, %v", report.Problems, err)
 	}
 	delete(files, "attempt/result.json")
-	report, err = Aggregate(plan, files, Select(""), false)
+	report, err = Aggregate(plan, files, Select(""), false, testHostedJob())
 	if err != nil || !report.GatePassed || report.Qualified {
 		t.Fatalf("observation incorrectly gated or qualified missing case: %+v, %v", report.Problems, err)
 	}
 }
 
 func testQualificationPlan(profile Profile) Plan {
-	return Plan{Run: "run", Revision: "revision", Protocol: "protocol", DaemonVersion: "1.0.0", Profile: profile,
-		Workers: []Worker{{ID: "worker", Editor: "editor", EditorProfile: "profile", ExpectedVersion: "version", Platform: "linux/amd64", DaemonArtifact: "archive", DaemonDigest: strings.Repeat("a", 64)}},
+	return Plan{Run: "101-1", Revision: "revision", Protocol: "protocol", DaemonVersion: "1.0.0", Profile: profile,
+		Workers: []Worker{{ID: "worker", JobName: "Test (ubuntu-24.04)", Editor: "editor", EditorProfile: "profile", ExpectedVersion: "version", Platform: "linux/amd64", DaemonArtifact: "archive", DaemonDigest: strings.Repeat("a", 64)}},
 	}
+}
+
+func testHostedJob() HostedJob {
+	return HostedJob{RunID: 101, RunAttempt: 1, Name: "editor / Test (ubuntu-24.04)", Status: "completed", Conclusion: "success"}
 }
 
 func testPassingResult(plan Plan, scenario Case) result {
@@ -189,7 +193,6 @@ func evidenceJSON(t *testing.T, value any) *fstest.MapFile {
 func TestQualificationOptionalFailureAndCancelledWorker(t *testing.T) {
 	plan := testQualificationPlan(PullRequest)
 	plan.SchemaVersion = SchemaVersion
-	plan.Workers[0].JobName = "Test (ubuntu-24.04)"
 	plan.Cells = []Cell{{Worker: "worker", Case: "language.format", Requirement: Optional, Execute: true}}
 	record := testPassingResult(plan, Select("language.format")[0])
 	record.Outcome, record.Error, record.FailurePhase = "failed", "optional behavior failed", "scenario"
@@ -198,12 +201,14 @@ func TestQualificationOptionalFailureAndCancelledWorker(t *testing.T) {
 		"worker.json":         evidenceJSON(t, WorkerRecord{Run: plan.Run, Worker: "worker", Status: "complete"}),
 	}
 	addNativeFixture(t, plan, files)
-	report, err := Aggregate(plan, files, Select(""), true)
+	report, err := Aggregate(plan, files, Select(""), true, testHostedJob())
 	if err != nil || !report.GatePassed || report.Cells[0].Outcome != Failed {
 		t.Fatalf("optional behavior incorrectly gated: %v, %v", report.Problems, err)
 	}
 	plan.Cells[0].Requirement = Required
-	report, err = Aggregate(plan, fstest.MapFS{}, Select(""), true, HostedJob{Name: "vscode / Test (ubuntu-24.04)", Status: "completed", Conclusion: "cancelled"})
+	job := testHostedJob()
+	job.Conclusion = "cancelled"
+	report, err = Aggregate(plan, fstest.MapFS{}, Select(""), true, job)
 	if err != nil || report.GatePassed || report.Workers[0].Status != "cancelled" || report.Cells[0].Outcome != MissingEvidence {
 		t.Fatalf("cancelled worker misclassified: %v, %v", report.Workers, err)
 	}

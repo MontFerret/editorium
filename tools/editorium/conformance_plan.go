@@ -296,6 +296,9 @@ func validateConformancePlanInputs(ctx context.Context, root string, plan confor
 		if worker.EditorProfile != profile || worker.ExpectedVersion != editorVersion || worker.Enforced != adapter.Enforced || !slices.Equal(worker.NativeSuites, adapter.NativeSuites) {
 			return fmt.Errorf("worker %s does not match the registered editor profile", worker.ID)
 		}
+		if worker.JobName != adapter.JobLabel+" ("+worker.Runner+")" {
+			return fmt.Errorf("worker %s does not match the registered job name", worker.ID)
+		}
 		if adapter.Policy == nil {
 			return fmt.Errorf("missing capability declaration for %s", worker.Editor)
 		}

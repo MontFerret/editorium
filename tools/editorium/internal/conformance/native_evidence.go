@@ -114,15 +114,8 @@ func RequiredNativeTests(files fs.FS, plan Plan, record NativeRecord) error {
 			continue
 		}
 		test := cell.Exception.Test
-		data, err := nativeReportBytes(files, test.Report)
-		if err != nil || record.Reports[test.Report] != fmt.Sprintf("%x", sha256.Sum256(data)) {
-			continue
-		}
-		if _, err := parseNativeOutcome(data, NativeTest{Report: test.Report}); err != nil {
-			continue
-		}
 		if outcome, reason := nativeTestOutcome(files, record, test); outcome != Passed {
-			problems = errors.Join(problems, fmt.Errorf("%s: %s (%s)", cell.Contract, reason, cell.Exception.Test.Name))
+			problems = errors.Join(problems, fmt.Errorf("%s: %s %s in %s: %s", cell.Contract, test.Suite, test.Name, test.Report, reason))
 		}
 	}
 	return problems

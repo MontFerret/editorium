@@ -7,6 +7,17 @@ import (
 	"strings"
 )
 
+func checkDocumentRevision(method, previous, observed string) error {
+	switch method {
+	case "document.edit", "format", "completion.accept", "document.save":
+		return nil
+	}
+	if observed != previous {
+		return fmt.Errorf("stale %s observation: got revision %q, want %q", method, observed, previous)
+	}
+	return nil
+}
+
 func recognition(s *languageSession) error {
 	control := s.open("document.open", "control.txt")
 	s.require(!strings.EqualFold(control.Language, "ferret"), "control classified as %q", control.Language)
@@ -92,22 +103,17 @@ func checkCandidate(items *[]string, want string) error {
 func completions(s *languageSession) error {
 	d := s.open("document.open", "query.fql")
 	s.diagnose(d, nil, nil)
-	for _, sample := range []struct {
-		text, label string
-		cursor      point
-	}{
-		{"re", "return", point{0, 2}}, {"return ab", "abs", point{0, 9}}, {"return math::ab", "math::abs", point{0, 15}},
-		{"let cobaltLocal = 8\nreturn [\"🙂\", coba]", "cobaltLocal", point{1, 18}},
-	} {
+	for _, sample := range completionSamples {
 		d = s.edit(d, sample.text, nil)
-		list := s.document("completion", d, map[string]any{"position": sample.cursor}).Candidates
+		args := map[string]any{"position": sample.cursor}
+		if sample.method == "completion.accept" {
+			args["label"] = sample.label
+		}
+		out := s.document(sample.method, d, args)
 		if s.err == nil {
-			s.err = checkCandidate(list, sample.label)
+			s.err = sample.check(out)
 		}
 	}
-	d = s.edit(d, "retu", nil)
-	edited := s.document("completion.accept", d, map[string]any{"position": point{0, 4}, "label": "return"})
-	s.require(edited.Text == "return", "completion inserted %q, want return", edited.Text)
 	return s.err
 }
 

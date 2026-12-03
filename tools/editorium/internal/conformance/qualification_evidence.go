@@ -66,6 +66,10 @@ func validateLaunchEvidence(files fs.FS, scenario Case, r result) error {
 	var shutdown bool
 	observed := make(map[string]bool)
 	documents := make(map[string]observation)
+	var completion *completionReplay
+	if scenario.ID == "language.completion" {
+		completion = &completionReplay{}
+	}
 	scanner := bufio.NewScanner(log)
 	// Incoming frames can occupy one MiB, plus the human-readable trace prefix.
 	scanner.Buffer(make([]byte, 4096), 1024*1024+16)
@@ -109,7 +113,7 @@ func validateLaunchEvidence(files fs.FS, scenario Case, r result) error {
 			return fmt.Errorf("failed bridge call %s: %s", method, msg.Error)
 		}
 		if scenario.language != nil && method != "shutdown" {
-			if err := validateLanguageReply(method, msg.Result, documents); err != nil {
+			if err := validateLanguageReply(method, msg.Result, documents, completion); err != nil {
 				return fmt.Errorf("%s: %w", method, err)
 			}
 		}
@@ -137,6 +141,9 @@ func validateLaunchEvidence(files fs.FS, scenario Case, r result) error {
 			}
 			sessions = append(sessions, response.launch)
 		case "shutdown":
+			if completion != nil && completion.next != len(completionSamples) {
+				return fmt.Errorf("completion trace finished %d of %d samples", completion.next, len(completionSamples))
+			}
 			shutdown = true
 		}
 		method = ""
@@ -256,7 +263,7 @@ func checkApplicationTrace(files fs.FS, name, endpoint string) error {
 	return fmt.Errorf("%s lacks Wire readiness at %s", name, endpoint)
 }
 
-func validateLanguageReply(method string, data json.RawMessage, documents map[string]observation) error {
+func validateLanguageReply(method string, data json.RawMessage, documents map[string]observation, completion *completionReplay) error {
 	if strings.HasPrefix(method, "server.") {
 		var server struct {
 			PID     *int
@@ -282,6 +289,9 @@ func validateLanguageReply(method string, data json.RawMessage, documents map[st
 		previous, ok := documents[document.Handle]
 		if !ok || previous.URI != document.URI || previous.Path != document.Path {
 			return fmt.Errorf("document handle does not identify an open document")
+		}
+		if err := checkDocumentRevision(method, previous.Revision, document.Revision); err != nil {
+			return err
 		}
 	}
 	if method == "document.close" {
@@ -314,6 +324,9 @@ func validateLanguageReply(method string, data json.RawMessage, documents map[st
 		if len(document.Categories) == 0 {
 			return fmt.Errorf("missing semantic categories")
 		}
+	}
+	if completion != nil {
+		return completion.observe(method, document)
 	}
 	return nil
 }
