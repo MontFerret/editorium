@@ -7,6 +7,10 @@ inputs:
   prefetch-fixture:
     description: Whether this job builds the Wire fixture
     default: 'true'
+outputs:
+  hit:
+    description: Whether the exact dependency cache was restored
+    value: ${{ steps.cache.outputs.hit }}
 runs:
   using: composite
   steps:
@@ -19,11 +23,11 @@ runs:
       shell: bash
       run: echo "path=$(go env GOMODCACHE)/cache/download" >> "$GITHUB_OUTPUT"
 
-    - uses: ./.github/actions/dependency-cache
+    - id: cache
+      uses: ./.github/actions/dependency-cache
       with:
         key: editorium-go-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/editorium/go.mod', 'tools/editorium/go.sum', 'fixtures/wire-host/go.mod', 'fixtures/wire-host/go.sum') }}
         path: ${{ steps.module-cache.outputs.path }}
-        write: ${{ inputs.write }}
 
     - name: Prefetch Go modules
       shell: bash
@@ -31,3 +35,13 @@ runs:
         GOWORK: 'off'
         PREFETCH_WIRE_FIXTURE: ${{ inputs.prefetch-fixture }}
       run: node "$GITHUB_ACTION_PATH/prefetch.mjs"
+
+
+    - name: Retain verified dependency cache
+      if: steps.cache.outputs.hit != 'true'
+      uses: ./.github/actions/dependency-cache
+      with:
+        operation: save
+        key: ${{ steps.cache.outputs.key }}
+        path: ${{ steps.module-cache.outputs.path }}
+        write: ${{ inputs.write }}

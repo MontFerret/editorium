@@ -291,7 +291,14 @@ export class NativeDebugSession {
       }
     }
     const visible = await this.tree.directChildren('variables', scope);
-    return variables.map(v => this.row(frame, 'variables', [name], v, visible.find(row => row.name === v.name)?.display));
+    const rows = [];
+    for (const variable of variables) {
+      // Smaller workbench viewports may virtualize some children of the scope.
+      const display = visible.find(row => row.name === variable.name)?.display ??
+        await this.tree.value(await this.tree.locate('variables', [name, variable.name]));
+      rows.push(this.row(frame, 'variables', [name], variable, display));
+    }
+    return rows;
   }
 
   private response(ref: number, start: number | undefined, cursor: number, stop?: DebugMessage) {
@@ -374,7 +381,9 @@ export class NativeDebugSession {
     try { await firstChild.waitFor(); }
     catch (error) { throw new Error(String(error) + ' native window ' + JSON.stringify(await this.tree.rows(pane).evaluateAll(rows =>
       rows.map(el => [el.getAttribute('data-index'), el.getAttribute('aria-level'), el.textContent?.slice(0, 45)])))); }
-    const visible = await this.tree.childrenAt(pane, parentIndex, parentDepth);
+    const visible = rendered
+      ? await this.tree.completeChildren(pane, parentIndex, parentDepth)
+      : await this.tree.childrenAt(pane, parentIndex, parentDepth);
     if (rendered && (visible.length !== variables.length || visible.some((row, i) => row.name !== variables[i]!.name))) {
       throw new Error('Native children of ' + target.path.join('.') + ': ' + JSON.stringify(visible) +
         ', adapter names ' + JSON.stringify(variables.map(v => v.name)));
@@ -490,6 +499,9 @@ export class NativeDebugSession {
     if (!inspection || inspection.id !== id || !inspection.sequence) throw new Error('No matching held inspection');
     const delivered = this.tracker.since(this.tracker.cursor(), m => m.command === 'variables' && m.request_seq === inspection.sequence);
     const [scope, name] = this.heldPath!;
+    // The previous gesture focused Watch. Make the Variables viewport visible
+    // while the obsolete reply is still held, especially in smaller windows.
+    await vscode.commands.executeCommand('workbench.debug.action.focusVariablesView');
     const capture = await this.tree.observeVariable(scope!, name!);
     try {
       this.gate!.release();

@@ -5,6 +5,9 @@ inputs:
     description: Use the pinned test version or resolve current stable
     required: true
 outputs:
+  hit:
+    description: Whether the exact archive cache was restored
+    value: ${{ steps.cache.outputs.hit }}
   executable:
     description: Path to the freshly extracted VS Code executable
     value: ${{ steps.stage.outputs.executable }}
@@ -17,12 +20,22 @@ runs:
         VSCODE_DISTRIBUTION_VERSION: ${{ inputs.version }}
       run: go -C tools/editorium run . ci-vscode-distribution "$VSCODE_DISTRIBUTION_VERSION" "$RUNNER_TEMP/editorium-vscode" >> "$GITHUB_OUTPUT"
 
-    - uses: ./.github/actions/dependency-cache
+    - id: cache
+      uses: ./.github/actions/dependency-cache
       with:
         key: editorium-vscode-archive-v1-${{ steps.select.outputs.key }}
         path: ${{ steps.select.outputs.archive }}
-        write: 'true'
 
     - id: stage
       shell: bash
       run: go -C tools/editorium run . ci-vscode-distribution stage "$RUNNER_TEMP/editorium-vscode" >> "$GITHUB_OUTPUT"
+
+
+    - name: Retain verified dependency cache
+      if: steps.cache.outputs.hit != 'true'
+      uses: ./.github/actions/dependency-cache
+      with:
+        operation: save
+        key: ${{ steps.cache.outputs.key }}
+        path: ${{ steps.select.outputs.archive }}
+        write: 'true'

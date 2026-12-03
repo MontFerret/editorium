@@ -1,41 +1,19 @@
 name: JetBrains validation
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - '.gitattributes'
-      - '.github/actions/**'
-      - '.github/workflows/jetbrains-validation.yml'
-      - '.github/workflows/release-jetbrains.yml'
-      - 'Makefile'
-      - 'buf.yaml'
-      - 'ferretd.json'
-      - 'fixtures/wire-host/**'
-      - 'extensions/jetbrains/**'
-      - 'shared/**'
-      - 'tools/editorium/**'
-      - '!tools/editorium/vscode.go'
-      - '!tools/editorium/vscode_test.go'
-  pull_request:
-    paths:
-      - '.gitattributes'
-      - '.github/actions/**'
-      - '.github/workflows/jetbrains-validation.yml'
-      - '.github/workflows/release-jetbrains.yml'
-      - 'Makefile'
-      - 'buf.yaml'
-      - 'ferretd.json'
-      - 'fixtures/wire-host/**'
-      - 'extensions/jetbrains/**'
-      - 'shared/**'
-      - 'tools/editorium/**'
-      - '!tools/editorium/vscode.go'
-      - '!tools/editorium/vscode_test.go'
   workflow_dispatch:
+    inputs:
+      profile:
+        description: Qualification profile (read-only validation)
+        type: choice
+        options: [pr, release]
+        default: pr
   workflow_call:
     inputs:
+      plan-artifact:
+        type: string
+      qualification-matrix:
+        type: string
       strict-qualification:
         type: boolean
         default: false
@@ -53,19 +31,46 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  conformance-plan:
+    if: inputs.plan-artifact == ''
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      matrix: ${{ steps.plan.outputs.matrix-jetbrains }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/editorium/go.mod
+          cache: false
+      - name: Plan conformance
+        id: plan
+        shell: bash
+        env:
+          PROFILE: ${{ inputs.strict-qualification && 'release' || inputs.profile || 'pr' }}
+        run: go -C tools/editorium run . conformance plan --profile "$PROFILE" --editor jetbrains --out "$GITHUB_WORKSPACE/.dist/conformance/plan.json" --github >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: conformance-plan-jetbrains-${{ github.run_attempt }}
+          path: .dist/conformance/plan.json
+          include-hidden-files: true
+          if-no-files-found: error
+
   test:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
-    name: Test (${{ matrix.os }})
+    needs: conformance-plan
+    if: ${{ !cancelled() && (inputs.plan-artifact != '' || needs.conformance-plan.result == 'success') }}
+    name: Test (${{ matrix.Runner }})
     strategy:
       fail-fast: false
-      matrix:
-        os:
-          - ubuntu-24.04
-          - macos-26
-          - windows-2025
-    runs-on: ${{ matrix.os }}
+      matrix: ${{ fromJSON(inputs.qualification-matrix || needs.conformance-plan.outputs.matrix) }}
+    runs-on: ${{ matrix.Runner }}
 
     steps:
       - name: Check out repository
@@ -82,15 +87,15 @@ jobs:
       - name: Set up Gradle dependencies
         id: gradle
         uses: ./.github/actions/gradle-dependencies
-        with:
-          write: 'true'
 
       - name: Set up Go dependencies
+        id: godeps
         uses: ./.github/actions/go-dependencies
         with:
           write: 'true'
 
       - name: Restore ferretd archives
+        id: ferretd
         uses: ./.github/actions/ferretd-cache
 
       - name: Set up Make
@@ -109,8 +114,40 @@ jobs:
 
       - &refresh-checksums
         name: Refresh upstream ferretd checksums for release qualification
-        if: inputs.strict-qualification
+        if: inputs.strict-qualification || inputs.profile == 'release'
         run: go -C tools/editorium run . ci-refresh-ferretd-checksums
+
+      - name: Download expected conformance manifest
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ inputs.plan-artifact || needs.conformance-plan.outputs.artifact }}
+          path: .dist/conformance/plan
+          merge-multiple: true
+
+      - name: Run shared conformance
+        shell: bash
+        continue-on-error: true
+        env:
+          WORKER: ${{ matrix.ID }}
+          EDITORIUM_CACHE_GO: ${{ steps.godeps.outputs.hit }}
+          EDITORIUM_CACHE_FERRETD: ${{ steps.ferretd.outputs.hit }}
+          EDITORIUM_CACHE_GRADLE: ${{ steps.gradle.outputs.hit }}
+        run: |
+          args=(go -C tools/editorium run . conformance run --plan "$GITHUB_WORKSPACE/.dist/conformance/plan/plan.json" --worker "$WORKER" --out "$GITHUB_WORKSPACE/.dist/conformance/$WORKER")
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a "${args[@]}"
+          else
+            "${args[@]}"
+          fi
+
+      - name: Upload shared conformance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-worker-${{ matrix.ID }}-${{ github.run_attempt }}
+          path: .dist/conformance/${{ matrix.ID }}/
+          include-hidden-files: true
+          if-no-files-found: warn
 
       - name: Test conformance runner
         run: go -C tools/editorium test -count=1 ./internal/conformance
@@ -121,24 +158,25 @@ jobs:
 
       - name: Test plugin and pinned daemon
         env:
-          FERRET_TEST_PASSIVE_HOST_LOSS: ${{ inputs.strict-qualification && '1' || '0' }}
-        run: make test jetbrains
+          FERRET_TEST_PASSIVE_HOST_LOSS: ${{ (inputs.strict-qualification || inputs.profile == 'release') && '1' || '0' }}
+        run: make test jetbrains SUITE=native
 
       - name: Snapshot Gradle dependencies
         if: steps.gradle.outputs.hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: ./.github/actions/gradle-dependencies
         with:
           operation: snapshot
+          write: 'true'
 
       - name: Preserve test reports
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: jetbrains-tests-${{ matrix.os }}-${{ github.run_attempt }}
+          name: jetbrains-tests-${{ matrix.ID }}-${{ github.run_attempt }}
           path: extensions/jetbrains/build/reports/tests/
 
   package:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || inputs.profile == 'release'
     name: Build, verify, and package
     env:
       JETBRAINS_RELEASE_COMMIT: ${{ inputs.commit }}
@@ -166,9 +204,8 @@ jobs:
         uses: ./.github/actions/go-dependencies
 
       - name: Restore ferretd archives
+        id: ferretd-package
         uses: ./.github/actions/ferretd-cache
-        with:
-          write: 'true'
 
       - *release-still-absent
 
@@ -193,6 +230,13 @@ jobs:
 
       - name: Recheck package contents
         run: make package-check jetbrains
+
+      - name: Retain verified daemon archives
+        if: steps.ferretd-package.outputs.hit != 'true'
+        uses: ./.github/actions/ferretd-cache
+        with:
+          operation: save
+          write: 'true'
 
       - name: Upload Plugin Verifier reports
         if: always()
@@ -230,3 +274,12 @@ jobs:
           path: ${{ steps.digest.outputs.path }}
           overwrite: true
           if-no-files-found: error
+
+  conformance-report:
+    needs: [conformance-plan, test]
+    if: always() && inputs.plan-artifact == '' && needs.conformance-plan.result == 'success'
+    uses: ./.github/workflows/conformance-report.yml
+    with:
+      commit: ${{ inputs.commit || github.sha }}
+      plan-artifact: ${{ needs.conformance-plan.outputs.artifact }}
+      report-name: jetbrains

@@ -4,6 +4,10 @@ inputs:
   write:
     description: Whether this job is the designated cache writer
     default: 'false'
+outputs:
+  hit:
+    description: Whether the exact dependency cache was restored
+    value: ${{ steps.cache.outputs.hit }}
 runs:
   using: composite
   steps:
@@ -15,13 +19,23 @@ runs:
       shell: bash
       run: echo "path=$(npm config get cache)/_cacache" >> "$GITHUB_OUTPUT"
 
-    - uses: ./.github/actions/dependency-cache
+    - id: cache
+      uses: ./.github/actions/dependency-cache
       with:
         key: editorium-npm-v1-${{ runner.os }}-${{ runner.arch }}-node22-${{ hashFiles('extensions/vscode/package-lock.json') }}
         path: ${{ steps.npm-cache.outputs.path }}
-        write: ${{ inputs.write }}
 
     - name: Install dependencies
       shell: bash
       working-directory: extensions/vscode
       run: npm ci --prefer-offline --fetch-retries=2 --fetch-retry-mintimeout=1000 --fetch-retry-maxtimeout=10000 --fetch-timeout=120000
+
+
+    - name: Retain verified dependency cache
+      if: steps.cache.outputs.hit != 'true'
+      uses: ./.github/actions/dependency-cache
+      with:
+        operation: save
+        key: ${{ steps.cache.outputs.key }}
+        path: ${{ steps.npm-cache.outputs.path }}
+        write: ${{ inputs.write }}

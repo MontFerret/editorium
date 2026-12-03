@@ -15,6 +15,9 @@ in its integration. Shared tooling owns repository orchestration.
 - Use [local verification](docs/development.md#verification) for scope and
   [shared conformance](docs/architecture/conformance-testing.md#running-the-shared-cases)
   for case selection, native drivers, and result artifacts.
+- Add or update a shared scenario for each new common capability or regression
+  whenever the behavior is reliably observable. Cover editor-specific behavior
+  in the native suite.
 - Review the complete change using [REVIEW.md](REVIEW.md).
 
 Use integration manifests, Gradle settings, and CI for supported versions and

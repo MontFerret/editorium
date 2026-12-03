@@ -1,0 +1,67 @@
+name: Editorium validation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      vscode: ${{ steps.plan.outputs.vscode }}
+      jetbrains: ${{ steps.plan.outputs.jetbrains }}
+      vscode-matrix: ${{ steps.plan.outputs.matrix-vscode }}
+      jetbrains-matrix: ${{ steps.plan.outputs.matrix-jetbrains }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/editorium/go.mod
+          cache: false
+      - name: Plan validation for changed inputs
+        id: plan
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: go -C tools/editorium run . conformance plan --profile pr --changed-since "$BASE" --out "$GITHUB_WORKSPACE/.dist/conformance/plan.json" --github >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: conformance-plan-editorium-${{ github.run_attempt }}
+          path: .dist/conformance/plan.json
+          include-hidden-files: true
+          if-no-files-found: error
+
+  vscode:
+    needs: plan
+    if: needs.plan.outputs.vscode == 'true'
+    uses: ./.github/workflows/vscode-validation.yml
+    with:
+      plan-artifact: ${{ needs.plan.outputs.artifact }}
+      qualification-matrix: ${{ needs.plan.outputs.vscode-matrix }}
+
+  jetbrains:
+    needs: plan
+    if: needs.plan.outputs.jetbrains == 'true'
+    uses: ./.github/workflows/jetbrains-validation.yml
+    with:
+      plan-artifact: ${{ needs.plan.outputs.artifact }}
+      qualification-matrix: ${{ needs.plan.outputs.jetbrains-matrix }}
+
+  conformance-report:
+    needs: [plan, vscode, jetbrains]
+    if: always() && needs.plan.result == 'success'
+    uses: ./.github/workflows/conformance-report.yml
+    with:
+      commit: ${{ github.sha }}
+      plan-artifact: ${{ needs.plan.outputs.artifact }}
+      report-name: editorium

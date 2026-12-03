@@ -2,7 +2,9 @@ const pendingDiagnostics = [
   'The runtime configuration file changed or became unreadable. Use Ferret: Reload Runtimes.',
   'Use Ferret: Reload Runtimes to adopt the saved runtime configuration.',
 ];
-const unavailableWireRuntime = /^runtime "([^"\r\n]+)": connect runtime "\1": runtime unavailable(?:\nconnection error: [\s\S]+)?$/;
+const unavailableWireRuntime = /^runtime "([^"\r\n]+)": connect runtime "\1": runtime unavailable$/;
+// The fixture uses IPv4 loopback. The operating system supplies the final socket error text.
+const transportClose = /^write tcp 127\.0\.0\.1:\d+->127\.0\.0\.1:\d+: (?:write|wsasend): [^\r\n]+$/;
 
 export function requireDebugDiagnostic(name: string, messages: readonly string[]): string {
   const diagnostic = messages[0];
@@ -24,7 +26,11 @@ export async function observeDebugStart(
     if (!(error instanceof Error) || !error.message.startsWith(prefix)) throw error;
     let diagnostic = error.message;
     while (diagnostic.startsWith(prefix)) diagnostic = diagnostic.slice(prefix.length);
-    if (!pendingDiagnostics.includes(diagnostic) && !unavailableWireRuntime.test(diagnostic)) throw error;
+    const [headline = '', ...lines] = diagnostic.split('\n');
+    const detail = lines.join('\n');
+    const unavailable = unavailableWireRuntime.test(headline) &&
+      (!detail || detail.startsWith('connection error: ') || transportClose.test(detail));
+    if (!pendingDiagnostics.includes(diagnostic) && !unavailable) throw error;
     return { started: false, dialogDiagnostic: diagnostic };
   }
 }

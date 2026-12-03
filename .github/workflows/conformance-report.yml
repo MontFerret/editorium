@@ -1,0 +1,74 @@
+name: Consolidate conformance evidence
+
+on:
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+      plan-artifact:
+        type: string
+        required: true
+      report-name:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/editorium/go.mod
+          cache: false
+      - name: Download expected manifest
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ inputs.plan-artifact }}
+          path: .dist/conformance/plan
+          merge-multiple: true
+      - name: Download worker evidence
+        id: results
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: conformance-worker-*-${{ github.run_attempt }}
+          path: .dist/conformance/results
+      - name: Read worker job status for this attempt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p .dist/conformance
+          if ! gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | {name, status, conclusion}' > .dist/conformance/jobs.jsonl; then
+            echo "::warning::Actions job status is unavailable. Missing artifacts will still be reported."
+            : > .dist/conformance/jobs.jsonl
+          fi
+      - name: Write consolidated report
+        shell: bash
+        run: |
+          evidence="$GITHUB_WORKSPACE/.dist/conformance"
+          mkdir -p "$evidence/results"
+          status=0
+          go -C tools/editorium run . conformance report --plan "$evidence/plan/plan.json" --results "$evidence/results" --jobs "$evidence/jobs.jsonl" --out "$evidence/report" || status=$?
+          if [[ -f "$evidence/report/summary.md" ]]; then
+            cat "$evidence/report/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+      - name: Retain qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-report-${{ inputs.report-name }}-${{ github.run_attempt }}
+          path: .dist/conformance/report
+          include-hidden-files: true
+          if-no-files-found: error

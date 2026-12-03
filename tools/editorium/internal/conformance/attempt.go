@@ -16,8 +16,11 @@ import (
 )
 
 type Target struct {
-	Root, Editor, DaemonVersion, Revision string
-	Prepare                               func(context.Context, string) (Host, error)
+	Root, Editor, DaemonVersion, Revision                                                   string
+	ResultDirectory, RunID, WorkerID, EditorProfile, Protocol, DaemonArtifact, DaemonDigest string
+	Profile                                                                                 Profile
+	WireBinary                                                                              string
+	Prepare                                                                                 func(context.Context, string) (Host, error)
 }
 
 type Host struct {
@@ -30,18 +33,26 @@ type Host struct {
 }
 
 type result struct {
-	Case, Editor, EditorVersion, DaemonVersion, Revision, Platform string
-	Outcome, FailurePhase, Error, Evidence                         string
-	Contracts                                                      []string
-	Cleanup                                                        map[string]string
-	ElapsedMS                                                      int64
-	Executions                                                     []*executionEvidence `json:",omitempty"`
-	Runtime                                                        *runtimeEvidence     `json:",omitempty"`
-	Debugger                                                       *debugEvidence       `json:",omitempty"`
+	SchemaVersion                                                                     int
+	RunID, WorkerID, AttemptID, EditorProfile, Protocol, DaemonArtifact, DaemonDigest string
+	Profile                                                                           Profile
+	EvidenceFiles                                                                     []string
+	InitializationMS, ExecutionMS, CleanupMS                                          int64
+	Case, Editor, EditorVersion, DaemonVersion, Revision, Platform                    string
+	Outcome, FailurePhase, Error, Evidence                                            string
+	Contracts                                                                         []string
+	Cleanup                                                                           map[string]string
+	ElapsedMS                                                                         int64
+	Executions                                                                        []*executionEvidence `json:",omitempty"`
+	Runtime                                                                           *runtimeEvidence     `json:",omitempty"`
+	Debugger                                                                          *debugEvidence       `json:",omitempty"`
 }
 
 func Run(ctx context.Context, target Target, scenario Case) (evidence string, err error) {
-	base := filepath.Join(target.Root, ".dist", "conformance")
+	base := target.ResultDirectory
+	if base == "" {
+		base = filepath.Join(target.Root, ".dist", "conformance")
+	}
 	if err = os.MkdirAll(base, 0700); err != nil {
 		return "", err
 	}
@@ -51,28 +62,58 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 	}
 	r := result{Case: scenario.ID, Editor: target.Editor, DaemonVersion: target.DaemonVersion, Revision: target.Revision, Platform: runtime.GOOS + "/" + runtime.GOARCH, Evidence: evidence}
 	r.Contracts = scenario.contracts
+	r.SchemaVersion, r.AttemptID = SchemaVersion, filepath.Base(evidence)
+	r.RunID, r.WorkerID, r.Profile, r.EditorProfile = target.RunID, target.WorkerID, target.Profile, target.EditorProfile
+	r.Protocol, r.DaemonArtifact, r.DaemonDigest = target.Protocol, target.DaemonArtifact, target.DaemonDigest
+	r.Evidence = r.AttemptID
 	r.Cleanup = make(map[string]string)
+	cleanupFailed := false
 	cleanup := func(resource string, problem error) {
 		if problem == nil {
 			r.Cleanup[resource] = "closed"
 			return
 		}
+		cleanupFailed = true
 		r.Cleanup[resource] = problem.Error()
 		err = errors.Join(err, fmt.Errorf("%s cleanup: %w", resource, problem))
 	}
 	phase := "prepare"
 	start := time.Now()
+	var executionStart, cleanupStart time.Time
 	defer func() {
 		r.ElapsedMS = time.Since(start).Milliseconds()
-		r.Outcome = "passed"
+		r.InitializationMS = r.ElapsedMS
+		if !executionStart.IsZero() {
+			r.InitializationMS = executionStart.Sub(start).Milliseconds()
+			r.ExecutionMS = cleanupStart.Sub(executionStart).Milliseconds()
+			r.CleanupMS = time.Since(cleanupStart).Milliseconds()
+		}
+		r.Outcome = string(Passed)
 		if err != nil {
-			r.Outcome = "failed"
+			outcome := Failed
+			switch {
+			case cleanupFailed:
+				outcome = Failed
+				phase = "cleanup"
+			case errors.Is(err, errMissingDriverOperation):
+				outcome = NotImplemented
+			case errors.Is(ctx.Err(), context.Canceled):
+				outcome = NotExecuted
+			case executionStart.IsZero():
+				outcome = Blocked
+			}
+			r.Outcome = string(outcome)
 			r.FailurePhase = phase
 			r.Error = err.Error()
 		}
 		data, enc := json.MarshalIndent(r, "", "  ")
-		err = errors.Join(err, enc, os.WriteFile(filepath.Join(evidence, "result.json"), data, 0600))
+		if enc != nil {
+			err = errors.Join(err, enc)
+			return
+		}
+		err = errors.Join(err, writeResult(filepath.Join(evidence, "result.json"), data))
 	}()
+
 	// Darwin's per-user temporary path can leave too little room for Electron's Unix socket.
 	parent := os.TempDir()
 	if runtime.GOOS == "darwin" {
@@ -126,26 +167,18 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 			return evidence, e
 		}
 		logs = append(logs, f)
+		r.EvidenceFiles = append(r.EvidenceFiles, name+".log")
 	}
 	var host *fixture
 	var config, app string
-	var binary string
-	if scenario.wire || scenario.runtime != nil {
-		fixtureName := "wire-host"
-		if runtime.GOOS == "windows" {
-			fixtureName += ".exe"
-		}
-		binary = filepath.Join(tmp, fixtureName)
-		hostBuild := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-o", binary, ".")
-		hostBuild.Dir = filepath.Join(target.Root, "fixtures", "wire-host")
-		hostBuild.Env = append(os.Environ(), "GOWORK=off")
-		if out, e := hostBuild.CombinedOutput(); e != nil {
-			return evidence, fmt.Errorf("build Wire fixture: %w: %s", e, out)
-		}
-		if e = verifyModules(daemon, binary); e != nil {
+	binary := target.WireBinary
+	if scenario.NeedsWire() && binary == "" {
+		binary, e = BuildWireFixture(ctx, target.Root, tmp, daemon)
+		if e != nil {
 			return evidence, e
 		}
 	}
+
 	if scenario.wire && scenario.debugger == nil {
 		app = filepath.Join(tmp, "application")
 		if e = os.Mkdir(app, 0700); e != nil {
@@ -219,21 +252,21 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 		}
 		err = errors.Join(err, copyErr)
 	}()
-	ctx, cancel := context.WithCancelCause(ctx)
+	bridgeContext, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	go func() {
 		select {
 		case <-editor.done:
 			cancel(fmt.Errorf("editor exited: %v", editor.err))
-		case <-ctx.Done():
+		case <-bridgeContext.Done():
 		}
 	}()
-	stopAccept := context.AfterFunc(ctx, func() { listen.Close() })
+	stopAccept := context.AfterFunc(bridgeContext, func() { listen.Close() })
 	defer stopAccept()
 	listen.SetDeadline(time.Now().Add(3 * time.Minute))
 	conn, e := listen.Accept()
 	if e != nil {
-		return evidence, errors.Join(e, context.Cause(ctx))
+		return evidence, errors.Join(e, context.Cause(bridgeContext))
 	}
 	defer conn.Close()
 	b, version, e := acceptDriver(conn, secret, target.Editor, logs[1], scenario.operations)
@@ -245,22 +278,24 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 	defer func() {
 		cleanup("bridge", b.shutdown())
 		if r.Runtime != nil {
-			err = errors.Join(err, collectRuntimeCleanup(b.received.snapshot(), r.Executions, r.Runtime.LostRun))
+			cleanup("runtime ownership", collectRuntimeCleanup(b.received.snapshot(), r.Executions, r.Runtime.LostRun))
 		}
 		if language.waitForExit != nil {
 			cleanup("workspace language server", language.waitForExit(18*time.Second))
 		}
 	}()
+	executionStart = time.Now()
+	defer func() { cleanupStart = time.Now() }()
 	switch {
 	case scenario.debugger != nil:
-		s := debugSession{ctx: ctx, bridge: b, workspace: workspace, phase: &phase, fixtures: debugFixtures, evidence: r.Debugger}
+		s := debugSession{ctx: bridgeContext, bridge: b, workspace: workspace, phase: &phase, fixtures: debugFixtures, evidence: r.Debugger}
 		err = scenario.debugger(&s)
 		if err != nil && debugFixtures != nil {
 			err = errors.Join(err, debugFixtures.releaseBarriers())
 		}
 	case scenario.runtime != nil:
 		s := runtimeSession{
-			executionSession: executionSession{ctx: ctx, bridge: b, workspace: workspace, phase: &phase},
+			executionSession: executionSession{ctx: bridgeContext, bridge: b, workspace: workspace, phase: &phase},
 			fixtures:         runtimeFixtures,
 			runtime:          r.Runtime,
 		}
@@ -269,7 +304,7 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 		}
 		r.Executions = s.evidence
 	case scenario.execution != nil:
-		s := executionSession{ctx: ctx, bridge: b, host: host, workspace: workspace, application: app, config: config, phase: &phase}
+		s := executionSession{ctx: bridgeContext, bridge: b, host: host, workspace: workspace, application: app, config: config, phase: &phase}
 		if err = scenario.execution(&s); err != nil && host != nil {
 			// Assertions have stopped. Allow bounded editor-owned cleanup of a held request.
 			b.trace("Wire cleanup: release all barriers\n")
@@ -277,13 +312,21 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 		}
 		r.Executions = s.evidence
 	case scenario.language != nil:
-		language = languageSession{ctx: ctx, bridge: b, workspace: workspace, fixtureRoot: fixtureRoot, phase: &phase}
+		language = languageSession{ctx: bridgeContext, bridge: b, workspace: workspace, fixtureRoot: fixtureRoot, phase: &phase}
 		err = scenario.language(&language)
 	default:
-		err = breakpointInspection(ctx, b, host, workspace, config, &phase, nil)
+		err = breakpointInspection(bridgeContext, b, host, workspace, config, &phase, nil)
 	}
 	if err == nil {
 		phase = "cleanup"
 	}
 	return evidence, err
+}
+
+func writeResult(path string, data []byte) error {
+	temp := path + ".tmp"
+	if err := os.WriteFile(temp, data, 0600); err != nil {
+		return err
+	}
+	return os.Rename(temp, path)
 }

@@ -7,10 +7,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/MontFerret/editorium/tools/editorium/internal/conformance"
 )
 
 func extensionNames() []string {
-	return []string{"jetbrains", "vscode"}
+	names := make([]string, 0, len(conformanceIntegrations))
+	for _, integration := range conformanceIntegrations {
+		names = append(names, integration.Name)
+	}
+	return names
 }
 
 func validateExtensions(names []string) error {
@@ -52,21 +58,25 @@ func runExtensions(ctx context.Context, root, operation string, names []string) 
 		return err
 	}
 
-	if operation == "test" && (os.Getenv("SUITE") != "" || os.Getenv("CASE") != "") {
+	suite := os.Getenv("SUITE")
+	if operation == "test" && (suite != "" && suite != "native" || os.Getenv("CASE") != "") {
 		return runConformanceSuite(ctx, root, names)
 	}
 
 	for _, name := range names {
 		fmt.Printf("Running %s for extension %q\n", operation, name)
-		switch name {
-		case "jetbrains":
-			if err := runJetBrainsOperation(ctx, root, operation); err != nil {
-				return err
-			}
-		case "vscode":
-			if err := runVSCodeOperation(ctx, root, operation); err != nil {
-				return err
-			}
+		integration, _ := conformanceAdapter(name)
+		if integration.Native == nil {
+			return fmt.Errorf("extension %q does not implement %s", name, operation)
+		}
+		if err := integration.Native(ctx, root, operation); err != nil {
+			return err
+		}
+	}
+
+	if operation == "test" && suite == "" {
+		if editors := enforcedConformanceEditors(names); len(editors) != 0 {
+			return runLocalConformance(ctx, root, editors, conformance.Plan{Profile: conformance.Development, RequiredOnly: true})
 		}
 	}
 

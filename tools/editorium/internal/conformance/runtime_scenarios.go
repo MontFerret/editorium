@@ -9,11 +9,11 @@ const (
 )
 
 func runtimeCases() []Case {
-	makeCase := func(id string, run func(*runtimeSession) error, files, operations []string, contracts ...string) Case {
+	makeCase := func(id string, run func(*runtimeSession) error, applications, files, operations []string, contracts ...string) Case {
 		if len(contracts) == 0 {
 			contracts = []string{id}
 		}
-		return Case{ID: id, contracts: contracts, files: files, runtime: run,
+		return Case{ID: id, contracts: contracts, applications: applications, files: files, runtime: run,
 			operations: append([]string{"configure", "discover", "runtime.processes", "shutdown"}, operations...)}
 	}
 	const identity = "runtime/identity.fql"
@@ -22,24 +22,34 @@ func runtimeCases() []Case {
 	const recovered = "runtime/recovered.fql"
 	run := []string{"select", "document.open", "execution.start"}
 	debug := append(append([]string{}, run...), "open", "breakpoint", "launch", "locals", "stop", "runtime.reload")
+	one, pair := []string{"A"}, []string{"A", "B"}
 	transitions := []string{identity, inspect, held, recovered}
 	transition := func(id string, change runtimeChange, active bool) Case {
+		aspect := 2
+		if active {
+			aspect = 1
+			if change == changePath {
+				aspect = 0
+			}
+		}
 		return makeCase(id, func(s *runtimeSession) error { return runtimeTransition(s, change, active) },
-			transitions, debug, "runtime.config-change", "runtime.reload")
+			pair, transitions, debug, "runtime.config-change", "runtime.reload").
+			observing("runtime.config-change", aspect).
+			observing("runtime.reload", 0)
 	}
 	return []Case{
-		makeCase("runtime.configure", runtimeConfigure, []string{identity}, run),
-		makeCase("runtime.discover", runtimeDiscover, nil, []string{"select", "runtime.reload"}),
-		makeCase("runtime.select-default", runtimeDefault, []string{identity, inspect}, debug),
-		makeCase("runtime.select-named", runtimeNamed, []string{identity, inspect}, debug),
+		makeCase("runtime.configure", runtimeConfigure, pair, []string{identity}, run),
+		makeCase("runtime.discover", runtimeDiscover, pair, nil, []string{"select", "runtime.reload"}),
+		makeCase("runtime.select-default", runtimeDefault, one, []string{identity, inspect}, debug),
+		makeCase("runtime.select-named", runtimeNamed, pair, []string{identity, inspect}, debug),
 		transition("runtime.config-change", changePath, true),
 		transition("runtime.config-change.contents", debugFirst, true),
 		transition("runtime.config-change.contents.run-first", runFirst, true),
 		transition("runtime.config-change.contents.idle.run-first", runFirst, false),
 		transition("runtime.config-change.contents.idle.debug-first", debugFirst, false),
-		makeCase("runtime.reload", runtimeFailedReload, []string{identity}, append(run, "runtime.reload")),
-		makeCase("runtime.unavailable", runtimeUnavailable, []string{identity, inspect}, debug),
-		makeCase("runtime.reconnect", runtimeReconnect, []string{held, recovered}, append(run, "runtime.reload")),
+		makeCase("runtime.reload", runtimeFailedReload, pair, []string{identity}, append(run, "runtime.reload")).observing("runtime.reload", 1),
+		makeCase("runtime.unavailable", runtimeUnavailable, one, []string{identity, inspect}, debug),
+		makeCase("runtime.reconnect", runtimeReconnect, pair, []string{held, recovered}, append(run, "runtime.reload")),
 	}
 }
 
