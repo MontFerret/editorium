@@ -69,7 +69,7 @@ jobs:
         if: matrix.language == 'java-kotlin'
         working-directory: extensions/jetbrains
         run: >-
-          ./gradlew --no-daemon --no-build-cache --no-configuration-cache --max-workers=2
+          ./gradlew --offline --rerun-tasks --no-daemon --no-build-cache --no-configuration-cache --max-workers=2
           '-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g'
           -Pkotlin.compiler.execution.strategy=in-process classes testClasses
 

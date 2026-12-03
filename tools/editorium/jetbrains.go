@@ -366,7 +366,15 @@ func runJetBrainsGradleEnvironment(ctx context.Context, root string, environment
 		wrapper += ".bat"
 	}
 
+	args = jetBrainsGradleMode(args)
 	return runCommand(ctx, packageRoot, environment, filepath.Join(packageRoot, wrapper), args...)
+}
+
+func jetBrainsGradleMode(args []string) []string {
+	if os.Getenv("EDITORIUM_GRADLE_OFFLINE") == "1" {
+		return append([]string{"--offline"}, args...)
+	}
+	return args
 }
 
 func jetbrainsPackageRoot(root string) string {

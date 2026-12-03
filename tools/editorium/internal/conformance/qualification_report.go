@@ -14,7 +14,14 @@ import (
 type WorkerRecord struct {
 	Run, Worker, Status, Detail                   string
 	SetupMS, DaemonMS, EditorBuildMS, WireBuildMS int64
-	CacheHits                                     map[string]bool `json:",omitempty"`
+	CacheHits                                     map[string]bool     `json:",omitempty"`
+	GradleDependencies                            *GradleDependencies `json:",omitempty"`
+}
+
+type GradleDependencies struct {
+	Modules, SDK, Wrapper string
+	PreparationMS         int64
+	Online                bool
 }
 
 type CellReport struct {

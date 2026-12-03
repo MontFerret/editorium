@@ -1,4 +1,4 @@
-name: Manage an exact dependency cache
+name: Manage a dependency cache
 description: Restore dependency inputs and save verified cache content from designated trusted jobs.
 inputs:
   key:
@@ -8,8 +8,11 @@ inputs:
     description: Paths to cache
     required: true
   operation:
-    description: Restore or explicitly save the cache
+    description: Restore, look up, or explicitly save the cache
     default: restore
+  restore-keys:
+    description: Optional ordered prefixes for compatible restores
+    default: ''
   write:
     description: Whether this job is the designated writer
     default: 'false'
@@ -23,19 +26,32 @@ outputs:
   hit:
     description: Whether the exact key was restored
     value: ${{ steps.restore.outputs.cache-hit || 'false' }}
+  matched-key:
+    description: Key returned by the restore or lookup
+    value: ${{ steps.restore.outputs.cache-matched-key }}
+  state:
+    description: Exact, fallback, or miss
+    value: ${{ steps.restore.outputs.cache-hit == 'true' && 'exact' || steps.restore.outputs.cache-matched-key != '' && 'fallback' || 'miss' }}
 runs:
   using: composite
   steps:
     - id: restore
-      if: inputs.operation == 'restore'
+      if: inputs.operation == 'restore' || inputs.operation == 'lookup'
       uses: actions/cache/restore@v5
       with:
         key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
         path: ${{ inputs.path }}
+        lookup-only: ${{ inputs.operation == 'lookup' }}
         enableCrossOsArchive: ${{ inputs.cross-os }}
 
     - name: Save trusted dependency inputs
-      if: inputs.operation == 'save' && inputs.write == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      if: >-
+        inputs.operation == 'save' && inputs.write == 'true' && github.ref == 'refs/heads/main' &&
+        ((startsWith(inputs.key, 'editorium-gradle-') &&
+          github.workflow_ref == format('{0}/.github/workflows/warm-dependencies.yml@refs/heads/main', github.repository) &&
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) ||
+         (!startsWith(inputs.key, 'editorium-gradle-') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')))
       uses: actions/cache/save@v5
       with:
         key: ${{ inputs.key }}

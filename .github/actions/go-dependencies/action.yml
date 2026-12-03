@@ -26,7 +26,7 @@ runs:
     - id: cache
       uses: ./.github/actions/dependency-cache
       with:
-        key: editorium-go-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/editorium/go.mod', 'tools/editorium/go.sum', 'fixtures/wire-host/go.mod', 'fixtures/wire-host/go.sum') }}
+        key: editorium-go-modules-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.prefetch-fixture == 'true' && 'full' || 'tooling' }}-${{ hashFiles('tools/editorium/go.mod', 'tools/editorium/go.sum') }}-${{ inputs.prefetch-fixture == 'true' && hashFiles('fixtures/wire-host/go.mod', 'fixtures/wire-host/go.sum') || 'no-fixture' }}
         path: ${{ steps.module-cache.outputs.path }}
 
     - name: Prefetch Go modules

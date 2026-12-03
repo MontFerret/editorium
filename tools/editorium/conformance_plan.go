@@ -109,6 +109,14 @@ func qualificationHosts() []vscodeTarget {
 	return hosts
 }
 
+func printQualificationRunners() error {
+	var runners []string
+	for _, host := range qualificationHosts() {
+		runners = append(runners, host.Runner)
+	}
+	return json.NewEncoder(os.Stdout).Encode(runners)
+}
+
 func qualificationRunID() string {
 	if run, attempt := os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_RUN_ATTEMPT"); run != "" && attempt != "" {
 		return run + "-" + attempt

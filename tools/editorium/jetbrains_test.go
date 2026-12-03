@@ -25,6 +25,7 @@ func TestJetBrainsGradleUsesIntegrationLocalWrapperAndEnvironment(t *testing.T) 
 	wrapper := filepath.Join(packageRoot, "gradlew")
 	writeTestFile(t, wrapper, []byte("#!/bin/sh\nprintf '%s|%s|%s\\n' \"$FERRET_TEST_PASSIVE_HOST_LOSS\" \"$FERRETD_TEST_PATH\" \"$*\" >> \"$JETBRAINS_TEST_LOG\"\n"), 0o755)
 	t.Setenv("JETBRAINS_TEST_LOG", logPath)
+	t.Setenv("EDITORIUM_GRADLE_OFFLINE", "")
 
 	for _, arguments := range [][]string{
 		{"buildPlugin", "verifyPluginProjectConfiguration", "verifyPluginStructure"},
@@ -41,6 +42,7 @@ func TestJetBrainsGradleUsesIntegrationLocalWrapperAndEnvironment(t *testing.T) 
 		t.Fatal(err)
 	}
 	t.Setenv("FERRET_TEST_PASSIVE_HOST_LOSS", "0")
+	t.Setenv("EDITORIUM_GRADLE_OFFLINE", "1")
 	if err := runJetBrainsGradleEnvironment(
 		context.Background(),
 		root,
@@ -59,7 +61,7 @@ func TestJetBrainsGradleUsesIntegrationLocalWrapperAndEnvironment(t *testing.T) 
 		"|test",
 		"|compileKotlin compileTestKotlin verifyPluginProjectConfiguration verifyPluginStructure verifyPlugin",
 		"|buildPlugin verifyPluginProjectConfiguration verifyPluginStructure verifyPlugin",
-		"1|/tmp/pinned-ferretd|ferretdIntegrationTest",
+		"1|/tmp/pinned-ferretd|--offline ferretdIntegrationTest",
 	} {
 		if !strings.Contains(string(contents), expected) {
 			t.Fatalf("Gradle calls do not contain %q:\n%s", expected, contents)

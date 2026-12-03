@@ -48,6 +48,9 @@ func summaryMarkdown(report Report) string {
 			}
 		}
 		for cache, hit := range worker.CacheHits {
+			if cache == "GRADLE" && worker.GradleDependencies != nil {
+				continue
+			}
 			status := "miss"
 			if hit {
 				status = "hit"
@@ -58,6 +61,10 @@ func summaryMarkdown(report Report) string {
 		fmt.Fprintf(&out, "\n- Worker `%s`: %s. Setup %d ms (daemon %d ms, editor build %d ms, Wire build %d ms). Case initialization %d ms, execution %d ms, cleanup %d ms. %s %s\n",
 			worker.Worker, worker.Status, worker.SetupMS, worker.DaemonMS, worker.EditorBuildMS, worker.WireBuildMS, initialization, execution, cleanup,
 			strings.Join(caches, ", "), markdownCell(worker.Detail))
+		if gradle := worker.GradleDependencies; gradle != nil {
+			fmt.Fprintf(&out, "  Gradle preparation %d ms (modules %s, SDK %s, wrapper %s, online resolution %t).\n",
+				gradle.PreparationMS, markdownCell(gradle.Modules), markdownCell(gradle.SDK), markdownCell(gradle.Wrapper), gradle.Online)
+		}
 	}
 	for _, problem := range report.Problems {
 		fmt.Fprintf(&out, "\n- Evidence integrity: %s\n", markdownCell(problem))

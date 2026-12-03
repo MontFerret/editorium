@@ -55,6 +55,7 @@ func jetbrainsConformanceGradle(root, tmp, task string) (*exec.Cmd, func() ([]in
 	args := []string{"--no-daemon", "--no-configuration-cache", "--console=plain", "--max-workers=2",
 		"-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g",
 		"-Pkotlin.compiler.execution.strategy=in-process", task}
+	args = jetBrainsGradleMode(args)
 	if runtime.GOOS == "windows" {
 		cmd := exec.Command("cmd.exe", append([]string{"/d", "/c", "gradlew.bat"}, args...)...)
 		cmd.Dir = dir
