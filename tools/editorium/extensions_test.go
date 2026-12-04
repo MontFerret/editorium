@@ -7,8 +7,11 @@ import (
 
 func TestExtensionCatalogSelectionAndUnknownIntegrations(t *testing.T) {
 	names := extensionNames()
-	if strings.Join(names, ",") != "jetbrains,vscode" {
+	if strings.Join(names, ",") != "jetbrains,vscode,vim" {
 		t.Fatalf("extensionNames() = %v", names)
+	}
+	if names := productionExtensionNames(); strings.Join(names, ",") != "jetbrains,vscode" {
+		t.Fatalf("productionExtensionNames() = %v", names)
 	}
 	if err := validateExtensions(nil); err != nil {
 		t.Fatal(err)

@@ -12,16 +12,19 @@ import (
 )
 
 type conformanceIntegration struct {
-	NativeSuites []string
-	Test         func(context.Context, string, []string, func(acquiredFerretd) error) error
-	JobLabel     string
-	Policy       func() conformance.Policy
-	Name         string
-	Profile      func(string) (string, string, error)
-	Native       func(context.Context, string, string) error
-	Prepare      func(context.Context, string) error
-	Host         func(string, string, ferretdTarget, acquiredFerretd) (conformance.Host, error)
-	Enforced     bool
+	NativeSuites  []string
+	Test          func(context.Context, string, []string, func(acquiredFerretd) error) error
+	JobLabel      string
+	Policy        func() conformance.Policy
+	Name          string
+	Profile       func(string) (string, string, error)
+	HostedProfile func(string) (string, string)
+	Native        func(context.Context, string, string) error
+	Prepare       func(context.Context, string) error
+	Host          func(context.Context, string, string, ferretdTarget, acquiredFerretd) (conformance.Host, error)
+	Enforced      bool
+	Experimental  bool
+	Daemonless    bool
 }
 
 var conformanceIntegrations = []conformanceIntegration{
@@ -55,10 +58,17 @@ var conformanceIntegrations = []conformanceIntegration{
 		Prepare: func(ctx context.Context, root string) error {
 			return runVSCodeScript(ctx, vscodePackageRoot(root), nil, "compile")
 		},
-		Host: func(root, temporary string, _ ferretdTarget, daemon acquiredFerretd) (conformance.Host, error) {
+		Host: func(_ context.Context, root, temporary string, _ ferretdTarget, daemon acquiredFerretd) (conformance.Host, error) {
 			return conformance.Host{Command: vscodeConformanceCommand(root), Daemon: daemon.BinaryPath,
 				LogDirectory: filepath.Join(temporary, "vscode-profile", "user-data", "logs")}, nil
 		},
+	},
+	{
+		Name: "vim", Experimental: true, Daemonless: true,
+		Test: testVim, NativeSuites: []string{"vim.xml"}, Native: runVimOperation,
+		JobLabel: "Test Vim", Policy: vimConformancePolicy,
+		Profile:       func(string) (string, string, error) { return "Vim 9.x", "", nil },
+		HostedProfile: vimHostedProfile, Host: vimConformanceHost,
 	},
 }
 

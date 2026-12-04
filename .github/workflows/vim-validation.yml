@@ -1,0 +1,157 @@
+name: Vim validation
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      matrix: ${{ steps.plan.outputs.matrix-vim }}
+      package-id: ${{ steps.upload-package.outputs.artifact-id }}
+      package-sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go-dependencies
+        with:
+          prefetch-fixture: 'false'
+      - name: Test Go tooling
+        run: go -C tools/editorium test -count=1 ./...
+      - name: Plan Vim validation
+        id: plan
+        run: go -C tools/editorium run . conformance plan --editor vim --profile pr --out "$GITHUB_WORKSPACE/.dist/conformance/plan.json" --github >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: conformance-plan-vim-${{ github.run_attempt }}
+          path: .dist/conformance/plan.json
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Build standalone Vim plugin
+        id: package
+        shell: bash
+        run: |
+          make package vim
+          digest=$(sha256sum .dist/vim/ferret-vim.zip)
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+      - name: Upload standalone Vim plugin
+        id: upload-package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ferret-vim-${{ github.run_attempt }}
+          path: .dist/vim/ferret-vim.zip
+          include-hidden-files: true
+          if-no-files-found: error
+
+  test:
+    needs: plan
+    name: Test Vim (${{ matrix.Runner }})
+    runs-on: ${{ matrix.Runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      WORKER: ${{ matrix.ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Go tooling
+        id: go
+        uses: ./.github/actions/go-dependencies
+        with:
+          prefetch-fixture: 'false'
+      - name: Build minimum Vim on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          VIM_REVISION: eb49041875118be5fe60f07750c7c86cb26dccef # v9.0.0000
+        run: |
+          source="$RUNNER_TEMP/vim-source"
+          install="$RUNNER_TEMP/vim-minimum"
+          git init -q "$source"
+          git -C "$source" fetch --depth=1 https://github.com/vim/vim.git "$VIM_REVISION"
+          git -C "$source" checkout --detach FETCH_HEAD
+          cd "$source"
+          ./configure --prefix="$install" --with-features=normal --disable-gui --without-x
+          make -j2
+          make install
+          echo "EDITORIUM_VIM=$install/bin/vim" >> "$GITHUB_ENV"
+      - name: Use macOS console Vim
+        if: runner.os == 'macOS'
+        run: echo "EDITORIUM_VIM=/usr/bin/vim" >> "$GITHUB_ENV"
+      - name: Set up upstream Windows console Vim
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VIM_ZIP_SHA256: f0da620194ed1a5b4dd6ddc599f6bf47628ab33ee7345e17ead581a28289d62e
+        run: |
+          $version = '9.2.1470'
+          $archive = Join-Path $env:RUNNER_TEMP 'vim.zip'
+          $destination = Join-Path $env:RUNNER_TEMP 'vim-console'
+          Invoke-WebRequest "https://github.com/vim/vim-win32-installer/releases/download/v$version/gvim_${version}_x64.zip" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:VIM_ZIP_SHA256) { throw 'Vim archive checksum mismatch' }
+          Expand-Archive $archive $destination
+          $vim = Join-Path $destination 'vim/vim92/vim.exe'
+          if (!(Test-Path -LiteralPath $vim -PathType Leaf)) { throw 'Console vim.exe is missing from the upstream archive' }
+          "EDITORIUM_VIM=$vim" >> $env:GITHUB_ENV
+      - name: Download Vim conformance manifest
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.plan.outputs.artifact }}
+          path: .dist/conformance/plan
+          merge-multiple: true
+      - name: Run shared recognition
+        env:
+          EDITORIUM_CACHE_GO: ${{ steps.go.outputs.hit }}
+        shell: bash
+        run: go -C tools/editorium run . conformance run --plan "$GITHUB_WORKSPACE/.dist/conformance/plan/plan.json" --worker "$WORKER" --out "$GITHUB_WORKSPACE/.dist/conformance/$WORKER"
+      - name: Run native Vim tests
+        if: '!cancelled()'
+        shell: bash
+        run: go -C tools/editorium run . conformance native --editor vim --plan "$GITHUB_WORKSPACE/.dist/conformance/plan/plan.json" --worker "$WORKER" --out "$GITHUB_WORKSPACE/.dist/conformance/$WORKER"
+      - name: Download standalone Vim plugin
+        if: '!cancelled()'
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.plan.outputs.package-id }}
+          path: .dist/vim
+          merge-multiple: true
+      - name: Verify packaged and installed Vim plugin
+        if: '!cancelled()'
+        env:
+          PACKAGE_SHA256: ${{ needs.plan.outputs.package-sha256 }}
+        shell: bash
+        run: |
+          export EDITORIUM_VIM_REPORTS="$GITHUB_WORKSPACE/.dist/conformance/$WORKER/package"
+          go -C tools/editorium run . package-check vim
+          go -C tools/editorium run . test-installed vim
+          jq -e --arg expected "$PACKAGE_SHA256" '.SHA256 == $expected' "$EDITORIUM_VIM_REPORTS/installed.json"
+      - name: Upload Vim worker evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vim-conformance-worker-${{ matrix.ID }}-${{ github.run_attempt }}
+          path: .dist/conformance/${{ matrix.ID }}/
+          include-hidden-files: true
+          if-no-files-found: error
+
+  report:
+    needs: [plan, test]
+    if: always() && needs.plan.result == 'success'
+    uses: ./.github/workflows/conformance-report.yml
+    with:
+      commit: ${{ github.sha }}
+      plan-artifact: ${{ needs.plan.outputs.artifact }}
+      report-name: vim
+      profile: pr
+      worker-pattern: vim-conformance-worker-*-${{ github.run_attempt }}
+      require-pass: true

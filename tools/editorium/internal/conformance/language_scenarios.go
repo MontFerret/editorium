@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
 func checkDocumentRevision(method, previous, observed string) error {
@@ -19,19 +18,25 @@ func checkDocumentRevision(method, previous, observed string) error {
 }
 
 func recognition(s *languageSession) error {
-	control := s.open("document.open", "control.txt")
-	s.require(!strings.EqualFold(control.Language, "ferret"), "control classified as %q", control.Language)
-	status := s.call("server.status", nil)
-	s.require(status.PID == 0, "opening plain text started language server %d", status.PID)
-	existing := s.open("document.open", "query.fql")
-	created := s.open("document.create", "nested/new.fql")
-	s.document("document.close", created, nil)
-	reopened := s.open("document.open", "nested/new.fql")
-	for _, d := range []observation{existing, created, reopened} {
-		s.require(strings.EqualFold(d.Language, "ferret"), "%s classified as %q", d.Path, d.Language)
+	var replay recognitionReplay
+	for _, step := range recognitionSteps {
+		var doc observation
+		switch step.method {
+		case "server.status":
+			doc = s.call(step.method, nil)
+		case "document.close":
+			doc = s.document(step.method, replay.created, nil)
+		default:
+			doc = s.open(step.method, step.file)
+		}
+		if s.err != nil {
+			return s.err
+		}
+		if err := replay.observe(step.method, doc); err != nil {
+			return err
+		}
 	}
-	s.require(reopened.Handle != created.Handle, "reopened document reused handle %q", created.Handle)
-	return s.err
+	return replay.complete()
 }
 
 func checkDiagnostics(got *[]diagnostic, want, obsolete *span) error {

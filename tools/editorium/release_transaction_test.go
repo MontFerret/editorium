@@ -11,7 +11,7 @@ import (
 )
 
 func TestReleaseTransactionCommitsAndAtomicallyPushesBothIntegrations(t *testing.T) {
-	for _, extension := range extensionNames() {
+	for _, extension := range productionExtensionNames() {
 		t.Run(extension, func(t *testing.T) {
 			f := newReleaseGitFixture(t)
 			base := f.git(t, "rev-parse", "HEAD")
@@ -282,7 +282,7 @@ func TestReleaseAtomicPushReconciliation(t *testing.T) {
 }
 
 func TestReleaseDryRunRestoresOriginalBytesAndDoesNotCreateRefs(t *testing.T) {
-	for _, extension := range extensionNames() {
+	for _, extension := range productionExtensionNames() {
 		for _, fail := range []bool{false, true} {
 			f := newReleaseGitFixture(t)
 			t.Setenv("RELEASE_CHECK_ONLY", "1")

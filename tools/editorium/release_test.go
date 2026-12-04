@@ -147,7 +147,7 @@ func TestReleaseCICheckAssetsResolvesDirectoriesFromRepositoryRoot(t *testing.T)
 }
 
 func TestReleaseRepositoryPreflightRejectsInvalidStatesAndExistingTags(t *testing.T) {
-	for _, extension := range extensionNames() {
+	for _, extension := range productionExtensionNames() {
 		t.Run(extension, func(t *testing.T) {
 			ctx := context.Background()
 			t.Run("dirty", func(t *testing.T) {
@@ -256,7 +256,7 @@ func TestReleaseValidationFailureCreatesNoTag(t *testing.T) {
 }
 
 func TestReleasePushFailureRollsBackLocalTag(t *testing.T) {
-	for _, extension := range extensionNames() {
+	for _, extension := range productionExtensionNames() {
 		t.Run(extension, func(t *testing.T) {
 			fixture := newReleaseGitFixture(t)
 			hook := filepath.Join(fixture.remote, "hooks", "pre-receive")

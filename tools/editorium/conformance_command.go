@@ -34,7 +34,7 @@ func runConformanceCommand(ctx context.Context, root string, args []string) erro
 		if *selection != "" && (*profile != string(conformance.Development) || !conformance.Matches(*selection)) {
 			return fmt.Errorf("invalid qualification case selection %q", *selection)
 		}
-		editors := extensionNames()
+		editors := productionExtensionNames()
 		if *changedSince != "" {
 			if *profile != string(conformance.PullRequest) || *editor != "" {
 				return fmt.Errorf("--changed-since requires the unscoped pr profile")
@@ -184,7 +184,7 @@ func validateReportScope(ctx context.Context, root string, plan conformance.Plan
 	case "editorium":
 		switch plan.Profile {
 		case conformance.Admission:
-			editors = extensionNames()
+			editors = productionExtensionNames()
 		case conformance.PullRequest:
 			editors = affectedConformanceEditors(ctx, root, base)
 		default:

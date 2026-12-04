@@ -10,7 +10,7 @@ import (
 func summaryMarkdown(report Report) string {
 	var out strings.Builder
 	plan := report.Plan
-	fmt.Fprintf(&out, "# Editorium conformance\n\nProfile **%s** · revision `%s` · daemon `%s`\n\n", plan.Profile, plan.Revision, plan.DaemonVersion)
+	fmt.Fprintf(&out, "# Editorium conformance\n\nProfile **%s** · revision `%s` · repository daemon pin `%s`\n\n", plan.Profile, plan.Revision, plan.DaemonVersion)
 	if plan.NoChanges {
 		out.WriteString("No affected integration selected by the change planner.\n")
 		return out.String()
@@ -31,7 +31,9 @@ func summaryMarkdown(report Report) string {
 			}
 		}
 		mode := "observation"
-		if worker.Enforced {
+		if worker.Experimental {
+			mode = "experimental"
+		} else if worker.Enforced {
 			mode = "enforced"
 		}
 		fmt.Fprintf(&out, "| %s | %s | %s | %d | %d | %d | %d | %d | %d | %d | %d |\n", worker.Editor, worker.Platform, mode,

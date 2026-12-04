@@ -15,7 +15,7 @@ import (
 	"github.com/MontFerret/editorium/tools/editorium/internal/conformance"
 )
 
-func jetbrainsConformanceHost(root, tmp string, host ferretdTarget, daemon acquiredFerretd) (conformance.Host, error) {
+func jetbrainsConformanceHost(_ context.Context, root, tmp string, host ferretdTarget, daemon acquiredFerretd) (conformance.Host, error) {
 	payload := filepath.Join(tmp, "ferretd")
 	if err := copyFileAtomic(daemon.BinaryPath, filepath.Join(payload, host.Platform, host.Architecture, host.BinaryName), 0755); err != nil {
 		return conformance.Host{}, err
