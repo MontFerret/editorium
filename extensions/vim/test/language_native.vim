@@ -55,6 +55,11 @@ function! s:LanguageDiagnostics() abort
   call s:Edit('return )')
   call s:Edit('return 123')
   call assert_equal([], FerretVimLanguage('diagnostics', {}, source).diagnostics)
+  let replaced = getloclist(0, {'id': 0}).id
+  call setloclist(0, [{'bufnr': source, 'lnum': 1, 'text': 'unrelated replacement'}], 'r')
+  call s:Edit('return )')
+  call FerretVimWait({-> ferret#language#diagnostics(source)}, 'diagnostics with a replaced location list')
+  call assert_equal('unrelated replacement', getloclist(0, {'id': replaced, 'items': 0}).items[0].text)
 endfunction
 
 function! s:AwaitDefaultCompletion() abort

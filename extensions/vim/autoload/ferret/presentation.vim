@@ -30,6 +30,11 @@ function! s:Point(lines, position) abort
   return [row + 1, ferret#text#byte(a:lines[row], a:position.character) + 1]
 endfunction
 
+function! s:ListRevision(window, id) abort
+  let value = getloclist(a:window, {'id': a:id, 'changedtick': 0})
+  return get(value, 'id', 0) == a:id ? get(value, 'changedtick', -1) : -1
+endfunction
+
 function! s:UpdateLists(buffer, entries) abort
   for [window, lists] in items(copy(s:lists))
     let winid = str2nr(window)
@@ -37,12 +42,13 @@ function! s:UpdateLists(buffer, entries) abort
       call remove(s:lists, window)
       continue
     endif
-    for [id, buffer] in items(copy(lists))
+    for [id, owned] in items(copy(lists))
       let listid = str2nr(id)
-      if get(getloclist(winid, {'id': listid}), 'id', 0) != listid
+      if s:ListRevision(winid, listid) != owned.tick
         call remove(lists, id)
-      elseif buffer == a:buffer
+      elseif owned.buffer == a:buffer
         call setloclist(winid, [], 'r', {'id': listid, 'items': a:entries})
+        let owned.tick = s:ListRevision(winid, listid)
       endif
     endfor
     if empty(lists)
@@ -85,12 +91,14 @@ function! ferret#presentation#diagnostic_list(buffer, entries) abort
     let s:lists[window] = {}
   endif
   let listid = getloclist(0, {'id': 0}).id
-  if get(s:lists[window], listid, -1) == a:buffer
+  let owned = get(s:lists[window], listid, {})
+  if get(owned, 'buffer', -1) == a:buffer && s:ListRevision(window, listid) == owned.tick
     call setloclist(0, [], 'r', {'id': listid, 'items': a:entries, 'title': title})
   else
     call setloclist(0, [], ' ', {'items': a:entries, 'title': title})
-    let s:lists[window][getloclist(0, {'id': 0}).id] = a:buffer
+    let listid = getloclist(0, {'id': 0}).id
   endif
+  let s:lists[window][listid] = {'buffer': a:buffer, 'tick': s:ListRevision(window, listid)}
   lopen
 endfunction
 
