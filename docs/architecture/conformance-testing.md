@@ -2,6 +2,8 @@
 
 The shared conformance suite covers language, debugging, execution, and runtime management against the production VS Code and JetBrains integrations. Go owns the fixtures, expected observations, deadlines and assertions. Each case opens a fresh native editor host and workspace.
 
+The [runtime-aware language investigation](runtime-aware-language-analysis.md) exercises language requests and selected-runtime execution in the same editor session. It records the current behavior and the proposed regression cases for adopting runtime metadata.
+
 The experimental Vim integration runs the shared file-recognition case and a
 native static-language suite in console Vim. Its dedicated CI report strictly
 checks this scope.
