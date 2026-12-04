@@ -84,6 +84,20 @@ func TestDiagnosticTraceRequiresTheObservedLifecycle(t *testing.T) {
 		}
 		checkTrace(t, "vscode", replies, "")
 	})
+	for _, editor := range []string{"jetbrains", "vscode"} {
+		t.Run(editor+"/aliased sibling URI", func(t *testing.T) {
+			replies := slices.Clone(valid)
+			for i := range replies {
+				if editor == "vscode" {
+					replies[i].doc.AnalysisVersion = nil
+				}
+				if replies[i].doc.Path == sibling.Path {
+					replies[i].doc.URI = query.URI
+				}
+			}
+			checkTrace(t, editor, replies, fmt.Sprintf("fixture nested/query.fql shares URI %q with query.fql", query.URI))
+		})
+	}
 	for _, tc := range []struct {
 		name   string
 		change func([]reply) []reply

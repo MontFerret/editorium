@@ -40,6 +40,11 @@ func (r *diagnosticReplay) observe(method string, doc observation) error {
 	case "document.open":
 		dirty = false
 		if previous.Handle == "" {
+			for file, opened := range r.documents {
+				if opened.URI == doc.URI {
+					return fmt.Errorf("fixture %s shares URI %q with %s", step.file, doc.URI, file)
+				}
+			}
 			wantText = doc.Text
 		} else if doc.Handle == previous.Handle || doc.URI != previous.URI {
 			return fmt.Errorf("reopening %s did not preserve the file under a fresh handle", doc.Path)
