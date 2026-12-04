@@ -1,0 +1,254 @@
+diff --git a/extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeDiagnosticPublication.kt b/extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeDiagnosticPublication.kt
+index 725ed95..9a8d26c 100644
+--- a/extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeDiagnosticPublication.kt
++++ b/extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeDiagnosticPublication.kt
+@@ -27 +27 @@ internal class NativeDiagnosticPublication {
+-    private fun currentLog(): Path? {
++    fun currentLog(): Path? {
+@@ -96,0 +97,29 @@ internal class NativeDiagnosticPublication {
++
++// Observe the native Parameter Info action in the IDE's own LSP log.
++internal fun signatureReply(log: Path, start: Int, uri: String, position: JsonObject): Map<String, Any> {
++    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
++    var id: String? = null
++    while (System.nanoTime() < deadline) {
++        val lines = Files.readString(log).substringBeforeLast('\n', "").lineSequence().drop(start)
++        for (line in lines) {
++            val begin = line.indexOf('{')
++            if (begin < 0) continue
++            val msg = JsonParser.parseString(line.substring(begin)).asJsonObject
++            if (msg["method"]?.asString == "textDocument/signatureHelp") {
++                val params = msg.getAsJsonObject("params")
++                val at = params.getAsJsonObject("position")
++                if (params.getAsJsonObject("textDocument")["uri"].asString == uri &&
++                    at["line"] == position["line"] && at["character"] == position["column"]) {
++                    id = msg["id"].asString
++                }
++            } else if (id != null && msg["id"]?.asString == id && msg.has("result")) {
++                val result = msg["result"]
++                val labels = if (result.isJsonNull) emptyList() else
++                    result.asJsonObject.getAsJsonArray("signatures").map { it.asJsonObject["label"].asString }
++                return mapOf("signatures" to labels, "observed" to "LSP reply")
++            }
++        }
++        Thread.sleep(25)
++    }
++    return mapOf("observed" to if (id == null) "no matching request in 5 s" else "no matching reply in 5 s")
++}
+diff --git a/extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeDriverTest.kt b/extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeDriverTest.kt
+index 0ee0351..4dd0dba 100644
+--- a/extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeDriverTest.kt
++++ b/extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeDriverTest.kt
+@@ -33 +33,2 @@ class NativeDriverTest : HeavyPlatformTestCase() {
+-        if (domain == "language") {
++        val investigation = case == "runtime.language-investigation"
++        if (domain == "language" || investigation) {
+@@ -84 +85 @@ class NativeDriverTest : HeavyPlatformTestCase() {
+-                "execution", "runtime" -> debugOps + requireNotNull(documents).operations.filter { it.startsWith("document.") } +
++                "execution", "runtime" -> debugOps + requireNotNull(documents).operations.filter { investigation || it.startsWith("document.") } +
+@@ -105 +106 @@ class NativeDriverTest : HeavyPlatformTestCase() {
+-                        domain == "language" || method.startsWith("document.") -> requireNotNull(documents).dispatch(method, params)
++                        domain == "language" || method.startsWith("document.") || investigation && method in requireNotNull(documents).operations -> requireNotNull(documents).dispatch(method, params)
+diff --git a/extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeLanguageDriver.kt b/extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeLanguageDriver.kt
+index ce9fd52..293d069 100644
+--- a/extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeLanguageDriver.kt
++++ b/extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeLanguageDriver.kt
+@@ -45,0 +46 @@ internal class NativeLanguageDriver(
++            "signature",
+@@ -177,0 +179,13 @@ internal class NativeLanguageDriver(
++                    "signature" -> {
++                        val position = p.getAsJsonObject("position")
++                        editor.caretModel.moveToOffset(offset(d, position))
++                        val log = requireNotNull(trace.currentLog())
++                        val startingLine = java.nio.file.Files.readAllLines(log).size
++                        com.intellij.testFramework.EditorTestUtil.executeAction(editor, "ParameterInfo")
++                        val reply = CompletableFuture.supplyAsync {
++                            signatureReply(log, startingLine, file.url, position)
++                        }
++                        PlatformTestUtil.waitWithEventsDispatching("Parameter Info response", reply::isDone, 10)
++                        reply.get()
++                    }
++
+diff --git a/extensions/vscode/src/conformance/driver.test.ts b/extensions/vscode/src/conformance/driver.test.ts
+index e8ccdbc..81813e1 100644
+--- a/extensions/vscode/src/conformance/driver.test.ts
++++ b/extensions/vscode/src/conformance/driver.test.ts
+@@ -18,0 +19 @@ suite('Shared conformance bridge', () => {
++    const investigation = process.env.EDITORIUM_CASE === 'runtime.language-investigation';
+@@ -100 +101 @@ suite('Shared conformance bridge', () => {
+-              ...(execution || runtime ? [...LanguageDriver.operations.filter(op => op.startsWith('document.')), ...ExecutionDriver.operations] : []),
++              ...(execution || runtime ? [...LanguageDriver.operations.filter(op => investigation || op.startsWith('document.')), ...ExecutionDriver.operations] : []),
+@@ -118 +119 @@ suite('Shared conformance bridge', () => {
+-            : language || method.startsWith('document.') ? documents : debug;
++            : language || method.startsWith('document.') || investigation && LanguageDriver.operations.includes(method) ? documents : debug;
+diff --git a/extensions/vscode/src/conformance/language-driver.ts b/extensions/vscode/src/conformance/language-driver.ts
+index 6934eb6..214ee45 100644
+--- a/extensions/vscode/src/conformance/language-driver.ts
++++ b/extensions/vscode/src/conformance/language-driver.ts
+@@ -19,0 +20 @@ export class LanguageDriver {
++    'signature',
+@@ -176,0 +178,6 @@ export class LanguageDriver {
++      case 'signature': {
++        const value = await vscode.commands.executeCommand<vscode.SignatureHelp>(
++          'vscode.executeSignatureHelpProvider', d.uri, this.position(d, p.position), '(',
++        );
++        return { ...await snapshot(), signatures: value?.signatures.map(item => item.label) ?? [] };
++      }
+diff --git a/fixtures/conformance/language/analysis.fql b/fixtures/conformance/language/analysis.fql
+new file mode 100644
+index 0000000..58c65a6
+--- /dev/null
++++ b/fixtures/conformance/language/analysis.fql
+@@ -0,0 +1 @@
++RETURN math::abs(-1)
+diff --git a/tools/editorium/internal/conformance/language_session.go b/tools/editorium/internal/conformance/language_session.go
+index f4761cb..9448030 100644
+--- a/tools/editorium/internal/conformance/language_session.go
++++ b/tools/editorium/internal/conformance/language_session.go
+@@ -29,0 +30 @@ type observation struct {
++	Signatures                                                  *[]string
+diff --git a/tools/editorium/internal/conformance/runtime_language_investigation.go b/tools/editorium/internal/conformance/runtime_language_investigation.go
+new file mode 100644
+index 0000000..8178bf9
+--- /dev/null
++++ b/tools/editorium/internal/conformance/runtime_language_investigation.go
+@@ -0,0 +1,132 @@
++package conformance
++
++import (
++	"errors"
++	"path/filepath"
++	"slices"
++	"strings"
++)
++
++// This opt-in investigation keeps one native editor, source URI and registration
++// alive while switching the production selector. bridge.log records each reply.
++func runtimeLanguageInvestigation(s *runtimeSession) error {
++	app := s.application("A")
++	if s.err != nil {
++		return s.err
++	}
++	config := s.configPath("analysis")
++	s.writeConfig(config, localRuntime, map[string]string{wireRuntime: app.endpoint})
++	s.apply(config)
++	s.catalog(localRuntime, wireRuntime)
++	s.selectRuntime(localRuntime)
++	if s.err != nil {
++		return s.err
++	}
++	language := &languageSession{ctx: s.ctx, bridge: s.bridge, workspace: s.workspace, phase: s.phase}
++	program := s.openAt(filepath.Join(s.workspace, "language", "analysis.fql"))
++	saved := program.Text
++	clean := func() {
++		report := language.document("diagnostics", program, nil)
++		language.require(report.Diagnostics != nil && len(*report.Diagnostics) == 0,
++			"expected a clean publication for %q, got %v", program.Text, report.Diagnostics)
++	}
++	inspect := func(prefix string, calleeColumn int, standard bool) {
++		clean()
++		hover := language.document("hover", program, map[string]any{"position": point{0, calleeColumn}}).Hover
++		signature := language.document("signature", program, map[string]any{"position": point{0, strings.Index(program.Text, "(") + 1}})
++		label := "math::abs(number: Int | Float)"
++		normalized := strings.ReplaceAll(hover, "`", "")
++		if standard {
++			language.require(strings.Contains(normalized, label) && strings.Contains(normalized, "absolute value"),
++				"standard hover missing signature or documentation: %q", hover)
++			language.require(signature.Signatures != nil && slices.Contains(*signature.Signatures, label),
++				"missing standard signature in %+v", signature)
++		} else {
++			language.require(strings.TrimSpace(normalized) == "Type: any", "custom/absent name produced unexpected hover %q", hover)
++			language.require(signature.Signatures != nil && len(*signature.Signatures) == 0,
++				"missing signature reply or unexpected signatures for %q: %+v", program.Text, signature)
++		}
++		before := program.Text
++		program = language.edit(program, prefix, nil)
++		language.require(program.Dirty && program.Text == prefix, "editor did not retain the unsaved prefix %q", prefix)
++		completion := language.document("completion", program, map[string]any{"position": point{0, len(prefix)}})
++		if standard {
++			language.require(completion.Candidates != nil && slices.Contains(*completion.Candidates, "math::abs"),
++				"standard completion missing math::abs: %+v", completion)
++		} else {
++			language.require(completion.Candidates != nil && len(*completion.Candidates) == 0,
++				"missing completion response or unexpected candidates for %q: %+v", prefix, completion)
++		}
++		language.disk(program, saved)
++		program = language.edit(program, before, nil)
++		clean()
++	}
++	// Each Run intentionally executes only bytes the investigation explicitly saved.
++	run := func(name, want string, hosted bool) {
++		if s.err != nil || language.err != nil {
++			return
++		}
++		program = language.document("document.save", program, nil)
++		saved = program.Text
++		language.disk(program, saved)
++		if language.err != nil {
++			return
++		}
++		wireCursor := app.events.cursor()
++		record, cursor := s.startRun(program, nil, "", nil)
++		if want == "" {
++			terminal := s.observeTerminal(record, cursor)
++			s.require(terminal.Runtime == name && terminal.Provider == "native" && !terminal.ResultPresent &&
++				(terminal.Outcome == "failed" || terminal.Outcome == "rejected"), "unexpected negative control: %+v", terminal)
++			s.require(strings.Contains(terminal.Raw, "[UnresolvedSymbol]") && strings.Contains(terminal.Raw, "DEMO::IDENTITY"),
++				"wrong failure for selected local runtime: %q", terminal.Raw)
++			return
++		}
++		s.admission(record, cursor)
++		if hosted {
++			s.successfulRun(record, cursor, name, want, app)
++			record.WireBinding = s.connection(app, runtimeBinding{cursor: wireCursor, operation: record.ID, source: record.Source.Path})
++			s.release(app, wireCursor, record.WireBinding)
++		} else {
++			s.successfulRun(record, cursor, name, want, nil)
++		}
++	}
++	inspect("RETURN math::ab", 14, true)
++	run(localRuntime, "1", false)
++	s.catalog(localRuntime, wireRuntime)
++	s.selectRuntime(wireRuntime)
++	if err := errors.Join(s.err, language.err); err != nil {
++		return err
++	}
++	program = language.edit(program, "RETURN DEMO::IDENTITY(73)\n", nil)
++	inspect("RETURN DEMO::IDE", 15, false)
++	first := language.call("server.status", nil).PID
++	run(wireRuntime, "73", true)
++	s.catalog(localRuntime, wireRuntime)
++	s.selectRuntime(localRuntime)
++	if err := errors.Join(s.err, language.err); err != nil {
++		return err
++	}
++	// Observe the same saved source revision immediately after selecting local.
++	inspect("RETURN DEMO::IDE", 15, false)
++	second := language.call("server.status", nil).PID
++	s.require(first > 0 && first == second, "language server PID changed on runtime switch: %d / %d", first, second)
++	s.bridge.trace("Language process before/after switching to local: %d / %d\n", first, second)
++	run(localRuntime, "", false)
++	program = language.edit(program, "RETURN DEMO::MISSING(73)\n", nil)
++	inspect("RETURN DEMO::IDE", 15, false)
++	program = language.edit(program, "return [\"🙂\", )]", nil)
++	language.require(program.Dirty, "malformed source unexpectedly saved")
++	report := language.document("diagnostics", program, nil)
++	want := span{point{0, 14}, point{0, 15}}
++	if language.err == nil {
++		language.err = checkDiagnostics(report.Diagnostics, &want, nil)
++	}
++	if language.err == nil {
++		diagnostics := *report.Diagnostics
++		language.require(len(diagnostics) == 1 && strings.Contains(diagnostics[0].Message, "Unexpected closing delimiter"),
++			"unexpected syntax diagnostic for non-BMP control: %+v", diagnostics)
++	}
++	language.disk(program, saved)
++	return errors.Join(s.err, language.err)
++}
+diff --git a/tools/editorium/internal/conformance/runtime_scenarios.go b/tools/editorium/internal/conformance/runtime_scenarios.go
+index 9ced917..6e7e784 100644
+--- a/tools/editorium/internal/conformance/runtime_scenarios.go
++++ b/tools/editorium/internal/conformance/runtime_scenarios.go
+@@ -40,0 +41,2 @@ func runtimeCases() []Case {
++		makeCase("runtime.language-investigation", runtimeLanguageInvestigation, one, []string{"language/analysis.fql"},
++			[]string{"select", "document.open", "document.edit", "document.save", "execution.start", "diagnostics", "hover", "signature", "completion", "server.status"}, "runtime.configure").observing("runtime.configure"),

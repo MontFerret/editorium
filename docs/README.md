@@ -17,6 +17,7 @@ for installing an editor integration.
 
 ## Architecture and validation
 
+- [Runtime-aware language analysis](architecture/runtime-aware-language-analysis.md)
 - [Shared conformance testing](architecture/conformance-testing.md): runner,
   native drivers, fixtures, behavior inventory, and qualification evidence.
 - [JetBrains debugger architecture](../extensions/jetbrains/docs/debugger-architecture.md)
