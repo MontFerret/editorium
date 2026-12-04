@@ -113,6 +113,8 @@ func languageFixture(input io.Reader, output io.Writer) error {
 			err = mark("hover-held")
 		case "editoriumTest/releaseDiagnostic":
 			err = publishHeld(doc.URI, held)
+		case "editoriumTest/budgetBarrier":
+			err = mark("budget-barrier")
 		case "textDocument/didClose":
 			if err = publishHeld(doc.URI, held); err == nil {
 				if id, ok := requests[doc.URI]; ok {

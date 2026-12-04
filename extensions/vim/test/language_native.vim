@@ -136,10 +136,17 @@ function! s:LanguageStaleness() abort
     call assert_true(latest.version > first.version)
     call assert_equal([], latest.diagnostics)
     call assert_equal([], sign_getplaced(source, {'group': 'ferret-diagnostics'})[0].signs)
-    for revision in range(1, 6)
-      call s:Edit('return ) // hold budget ' . revision)
-      sleep 160m
+    for revision in range(1, 4)
+      let expected = 'return ) // hold budget ' . revision
+      call s:Edit(expected)
+      call FerretVimWait({-> readfile('publication-held') ==# [expected]}, 'held source revision ' . revision)
     endfor
+    call s:Edit('return ) // hold budget 5')
+    FerretInfo
+    call s:Edit('return ) // hold budget 6')
+    FerretInfo
+    call ferret#lsp#notify('editoriumTest/budgetBarrier', {})
+    call FerretVimWait({-> filereadable('budget-barrier')}, 'source budget receipt')
     call assert_equal(['return ) // hold budget 4'], readfile('publication-held'))
     call s:Edit('return 3')
     call ferret#lsp#notify('editoriumTest/releaseDiagnostic', {'textDocument': {'uri': ferret#text#uri(expand('%:p'))}})
