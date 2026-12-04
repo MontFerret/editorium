@@ -1,4 +1,5 @@
 let s:runs = {}
+let s:snapshots = {}
 let s:latest = {}
 let s:last = {}
 let s:catalog = {}
@@ -127,7 +128,24 @@ function! ferret#runtime#start(save, overrides) abort
   let id = ferret#rpc#next()
   let record = {'id': id, 'source': source, 'path': path, 'bridge': bridge, 'admitted': 0,
         \ 'revision': string(b:changedtick), 'state': 'starting', 'terminal': {}, 'output': get(previous, 'output', -1)}
-  call ferret#rpc#send(bridge, id, 'run', params, function('s:RunReply', [id]))
+  let directory = tempname()
+  if !mkdir(directory, '', 0700)
+    throw 'Could not create a private directory for the saved source'
+  endif
+  let params.snapshot = directory . '/ferret-saved-source'
+  let s:snapshots[id] = params.snapshot
+  let sent = 0
+  try
+    if writefile(readblob(path), params.snapshot) != 0
+      throw 'Could not snapshot the saved Ferret source'
+    endif
+    call ferret#rpc#send(bridge, id, 'run', params, function('s:RunReply', [id]))
+    let sent = 1
+  finally
+    if !sent
+      call s:ReleaseSnapshot(id)
+    endif
+  endtry
   let s:runs[id] = record
   let s:latest[source] = record
   let s:last = record
@@ -135,7 +153,20 @@ function! ferret#runtime#start(save, overrides) abort
   return id
 endfunction
 
+function! s:ReleaseSnapshot(id) abort
+  if has_key(s:snapshots, a:id)
+    let path = s:snapshots[a:id]
+    let directory = fnamemodify(path, ':h')
+    if (!empty(getftype(path)) && delete(path) != 0) || (isdirectory(directory) && delete(directory, 'd') != 0)
+      call s:Error('Could not remove saved source snapshot ' . path)
+    else
+      call remove(s:snapshots, a:id)
+    endif
+  endif
+endfunction
+
 function! s:RunReply(id, result, error) abort
+  call s:ReleaseSnapshot(a:id)
   if !empty(a:error)
     call s:Finish(a:id, {'outcome': 'failed', 'kind': 'connection', 'text': a:error})
   endif
@@ -211,7 +242,7 @@ endfunction
 function! ferret#runtime#cancel() abort
   try
     let record = s:Current()
-    if empty(record) && &l:filetype !=# 'ferret'
+    if empty(record) && !exists('b:ferret_output_source') && &l:filetype !=# 'ferret'
       if len(s:runs) > 1
         throw 'Switch to the Ferret source or output buffer for the run to cancel'
       endif
@@ -240,6 +271,9 @@ endfunction
 
 function! ferret#runtime#shutdown() abort
   let err = ferret#rpc#shutdown()
+  for id in keys(s:snapshots)
+    call s:ReleaseSnapshot(id)
+  endfor
   if !empty(err)
     call s:Error(err)
   endif

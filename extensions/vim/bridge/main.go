@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	protocolVersion = 1
+	protocolVersion = 2
 	frameLimit      = 1 << 20
 	controlTimeout  = 5 * time.Second
 	startupTimeout  = 15 * time.Second

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,29 @@ func TestExternalDaemonOwnershipInVim(t *testing.T) {
 	}
 
 	runExternalVim(t, ctx, directory, runtimePath, bridge, endpoint, token, "registered")
+	t.Run("registered symlink alongside physical root", func(t *testing.T) {
+		alias := filepath.Join(t.TempDir(), "linked workspace")
+		if err := os.Symlink(directory, alias); err != nil {
+			if goruntime.GOOS != "windows" {
+				t.Fatal(err)
+			}
+			// A directory junction also preserves the lexical registration, and
+			// does not require the Windows symbolic-link privilege.
+			if output, junctionErr := exec.CommandContext(ctx, "cmd", "/c", "mklink", "/J", alias, directory).CombinedOutput(); junctionErr != nil {
+				t.Fatalf("create directory alias: %v; junction: %v\n%s", err, junctionErr, output)
+			}
+		}
+		linked, err := owner.conn.Workspaces().Open(ctx, alias)
+		if err != nil || linked.ID == workspace.ID {
+			t.Fatalf("expected a distinct external registration: %+v, %v", linked, err)
+		}
+		runExternalVim(t, ctx, alias, runtimePath, bridge, endpoint, token, "registered")
+		if err := owner.conn.Workspaces().Close(ctx, linked.ID); err != nil {
+			t.Fatal(err)
+		}
+		// The physical registration still exists. It cannot substitute for the alias.
+		runExternalVim(t, ctx, alias, runtimePath, bridge, endpoint, token, "removed")
+	})
 	got, err := other.conn.Workspaces().Get(ctx, workspace.ID)
 	if err != nil || got.ID != workspace.ID {
 		t.Fatalf("Vim changed the external workspace: %+v, %v", got, err)
@@ -143,7 +167,7 @@ func runExternalVim(t *testing.T, ctx context.Context, directory, runtimePath, b
 	cmd.Dir = directory
 	cmd.Env = append(cmd.Environ(), "HOME="+directory, "USERPROFILE="+directory, "EDITORIUM_VIM_RUNTIME="+runtimePath,
 		"EDITORIUM_VIM_PACKPATH=", "EDITORIUM_VIM_BUILT="+bridge, "EDITORIUM_VIM_EXTERNAL_ENDPOINT="+endpoint,
-		"EDITORIUM_VIM_EXTERNAL_TOKEN="+token, "EDITORIUM_VIM_EXTERNAL_MODE="+mode)
+		"EDITORIUM_VIM_EXTERNAL_TOKEN="+token, "EDITORIUM_VIM_EXTERNAL_MODE="+mode, "EDITORIUM_VIM_EXTERNAL_ROOT="+directory)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Vim external ownership %s: %v\n%s", mode, err, strings.ReplaceAll(string(output), token, "[redacted]"))
 	}

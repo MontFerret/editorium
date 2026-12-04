@@ -1,7 +1,7 @@
 runtime plugin/ferret.vim
 execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/runtime_helpers.vim')
 let g:ferret = {'bridge_path': $EDITORIUM_VIM_BUILT, 'daemon_endpoint': $EDITORIUM_VIM_EXTERNAL_ENDPOINT,
-      \ 'daemon_token_env': 'EDITORIUM_VIM_EXTERNAL_TOKEN', 'workspace_root': getcwd()}
+      \ 'daemon_token_env': 'EDITORIUM_VIM_EXTERNAL_TOKEN', 'workspace_root': $EDITORIUM_VIM_EXTERNAL_ROOT}
 edit vim.fql
 let run = ferret#runtime#start(0, {})
 if $EDITORIUM_VIM_EXTERNAL_MODE ==# 'registered'

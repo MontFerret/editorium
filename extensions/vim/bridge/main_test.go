@@ -10,7 +10,7 @@ import (
 )
 
 func TestProtocol(t *testing.T) {
-	input := strings.NewReader("{\"v\":1,\"id\":1,\"method\":\"unknown\"}\n{\"v\":1,\"id\":2,\"method\":\"shutdown\"}\n")
+	input := strings.NewReader("{\"v\":2,\"id\":1,\"method\":\"unknown\"}\n{\"v\":2,\"id\":2,\"method\":\"shutdown\"}\n")
 	var stream bytes.Buffer
 	if err := serve(t.Context(), input, &stream); err != nil {
 		t.Fatal(err)
@@ -28,7 +28,7 @@ func TestProtocol(t *testing.T) {
 }
 
 func TestProtocolRejectsMalformedAndOversizedFrames(t *testing.T) {
-	for _, input := range []string{"{not json}\n", "{\"v\":2,\"id\":1}\n", strings.Repeat("x", frameLimit+2)} {
+	for _, input := range []string{"{not json}\n", "{\"v\":1,\"id\":1}\n", strings.Repeat("x", frameLimit+2)} {
 		if err := serve(t.Context(), strings.NewReader(input), &bytes.Buffer{}); err == nil {
 			t.Fatal("invalid input was accepted")
 		}

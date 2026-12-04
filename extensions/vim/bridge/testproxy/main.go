@@ -31,6 +31,7 @@ type proxy struct {
 	stop   context.CancelFunc
 	fault  atomic.Bool
 	legacy bool
+	gate   string
 }
 
 func (p *proxy) GetInfo(ctx context.Context, request *pb.GetInfoRequest) (*pb.GetInfoResponse, error) {
@@ -42,6 +43,20 @@ func (p *proxy) GetInfo(ctx context.Context, request *pb.GetInfoRequest) (*pb.Ge
 }
 
 func (p *proxy) ListRuntimes(ctx context.Context, request *pb.ListRuntimesRequest) (*pb.ListRuntimesResponse, error) {
+	if p.gate != "" {
+		for {
+			if _, err := os.Stat(p.gate); os.IsNotExist(err) {
+				break
+			} else if err != nil {
+				return nil, err
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
 	if p.fault.Swap(false) {
 		return nil, status.Error(codes.Unavailable, "injected one-time catalog transport failure")
 	}
@@ -162,6 +177,8 @@ func serve(ctx context.Context) error {
 			handler.fault.Store(true)
 		case "legacy.json":
 			handler.legacy = true
+		case "held-discovery.json":
+			handler.gate = arg + ".hold"
 		}
 	}
 	pb.RegisterDaemonServiceServer(server, handler)

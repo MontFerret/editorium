@@ -46,7 +46,9 @@ paths it prints.
 - `:FerretRun` runs the saved `.fql` file in the current buffer. If it is modified,
   use `:w` first or explicitly authorize a normal write with `:FerretRun!`.
   An unnamed file needs a name and an initial save. Vim aborts Run if saving
-  fails or the buffer remains modified. Other buffers keep their edits.
+  fails or the buffer remains modified. Run captures the saved bytes when the
+  command is issued. If the workspace source changes during preparation, save
+  the intended revision and run again. Other buffers keep their edits.
 - `:FerretOutput` opens the current source’s scratch buffer, or the latest run
   from another buffer. It shows the runtime, terminal status, returned value,
   and diagnostics. An explicit JSON null remains visible. Empty output has
@@ -98,6 +100,8 @@ let b:ferret_run = {'parameters': {'limit': 10}, 'working_directory': ''}
 ~~~
 
 A native working-directory override resolves against the compilation workspace.
+Integer parameters must be exactly representable as a double in the daemon
+API. Vim reports the parameter path when an integer would lose precision.
 A nonblank Wire override is sent verbatim to the application. A blank override
 uses the provider default. The compiler retains the saved source’s workspace
 identity. Add independent Wire applications to the daemon JSON using the

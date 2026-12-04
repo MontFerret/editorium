@@ -7,7 +7,7 @@ let s:pending = {}
 let s:ending = 0
 let s:ready = 0
 let s:diagnostic = ''
-let s:version = 1
+let s:version = 2
 
 function! ferret#rpc#binary(name) abort
   return s:root . '/bin/' . a:name . (has('win32') ? '.exe' : '')

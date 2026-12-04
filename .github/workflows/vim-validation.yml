@@ -73,6 +73,7 @@ jobs:
         uses: ./.github/actions/go-dependencies
         with:
           prefetch-vim: 'true'
+          write: 'true'
       - uses: ./.github/actions/ferretd-cache
         id: daemon
       - name: Build minimum Vim on Linux

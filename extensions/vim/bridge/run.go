@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 type runInput struct {
 	Config           settings
 	Path             string
+	Snapshot         string
 	CWD              string
 	Workspace        string
 	Runtime          string
@@ -47,7 +49,9 @@ type terminal struct {
 
 func (m *runtime) startRun(r request) {
 	var input runInput
-	if err := json.Unmarshal(r.Params, &input); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(r.Params))
+	decoder.UseNumber()
+	if err := decoder.Decode(&input); err != nil {
 		m.out.reply(r.ID, nil, fmt.Errorf("invalid Run options: %w", err))
 		return
 	}
@@ -66,7 +70,6 @@ func (m *runtime) startRun(r request) {
 	op := &run{id: r.ID, ctx: ctx, cancel: cancel}
 	m.active[r.ID] = op
 	m.mu.Unlock()
-	m.out.reply(r.ID, map[string]int{"run": r.ID}, nil)
 	before, done := m.queueDiscovery()
 	m.work.Go(func() {
 		<-before
@@ -81,6 +84,19 @@ func (m *runtime) startRun(r request) {
 
 func (m *runtime) execute(op *run, input runInput, done func()) terminal {
 	defer done()
+	// The reply releases Vim's private snapshot. The daemon always compiles
+	// the original workspace file, checked against these command-time bytes.
+	saved, err := fingerprint(input.Snapshot)
+	m.out.reply(op.id, map[string]int{"run": op.id}, nil)
+	if op.ctx.Err() != nil {
+		return cancelled("Cancelled before acquiring a daemon session.")
+	}
+	if err != nil {
+		return failure("configuration", fmt.Errorf("read saved source snapshot: %w", err))
+	}
+	if _, err := normalizeBindings(input.Bindings, "parameters"); err != nil {
+		return failure("configuration", err)
+	}
 	path, err := canonicalFile(input.Path)
 	if err != nil || filepath.Ext(input.Path) != ".fql" {
 		return failure("configuration", fmt.Errorf("Run requires a readable saved .fql file: %s: %v", input.Path, err))
@@ -99,8 +115,7 @@ func (m *runtime) execute(op *run, input runInput, done func()) terminal {
 	if err != nil {
 		return failure("configuration", err)
 	}
-	saved, err := fingerprint(path)
-	if err != nil {
+	if err := verifySource(input.Path, saved); err != nil {
 		return failure("configuration", err)
 	}
 
@@ -125,7 +140,7 @@ func (m *runtime) execute(op *run, input runInput, done func()) terminal {
 	}
 	for _, runtime := range catalog.Entries {
 		if runtime.Name == name {
-			return m.invoke(op, input, d, snapshot, runtime, path, root, rel, saved)
+			return m.invoke(op, input, d, snapshot, runtime, root, rel, saved)
 		}
 	}
 	return failure("configuration", fmt.Errorf("selected runtime %q is unavailable; choose an entry with :FerretRuntimes", name))
@@ -163,6 +178,10 @@ func workspaceSource(path string, input runInput) (root, rel string, err error) 
 	if !ok {
 		return "", "", fmt.Errorf("source %q is outside the workspace %q", path, root)
 	}
+	// ferretd identifies registrations by their absolute lexical root.
+	if input.Config.Endpoint != "" {
+		return lexicalRoot, rel, nil
+	}
 	return root, rel, nil
 }
 
@@ -187,7 +206,7 @@ func runtimeDirectory(root, value, provider string) (string, error) {
 }
 
 func (m *runtime) invoke(op *run, input runInput, d *daemon, config configuration, descriptor client.RuntimeDescriptor,
-	path, root, rel string, saved [32]byte,
+	root, rel string, saved [32]byte,
 ) (result terminal) {
 	var cleanups []error
 	defer func() {
@@ -213,6 +232,7 @@ func (m *runtime) invoke(op *run, input runInput, d *daemon, config configuratio
 	if err := verifyConfiguration(config); err != nil {
 		return failure("configuration", err)
 	}
+	path := filepath.Join(root, filepath.FromSlash(rel))
 	if err := verifySource(path, saved); err != nil {
 		return failure("configuration", err)
 	}

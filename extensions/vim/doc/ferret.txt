@@ -24,7 +24,8 @@ COMMANDS                                                 *ferret-commands*
                     |:write| first if modified. The bang authorizes a
                     normal write of this buffer and then Run. Give an
                     unnamed buffer a saved filename first. Write failures
-                    and buffers that remain modified abort Run.
+                    and buffers that remain modified abort Run. If the
+                    saved source changes during preparation, run it again.
 
                                                          *:FerretCancel*
 :FerretCancel        Request cancellation of this source or output buffer’s
@@ -68,6 +69,8 @@ and b:ferret_run.working_directory to the optional runtime directory.
 A native relative directory resolves against the compilation workspace.
 Wire applications receive a nonblank override as entered. Runtime
 selection remains fixed for an active run.
+Integer bindings must fit exactly in the daemon's double representation.
+Vim reports the parameter path for an integer that would lose precision.
 
 External daemons need an existing registration for the compilation
 workspace. Configure their Wire applications on the daemon. Vim closes

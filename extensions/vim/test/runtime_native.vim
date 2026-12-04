@@ -168,8 +168,93 @@ function! s:BufferDeletion() abort
   call assert_equal('cancelled', result.outcome, string(result))
 endfunction
 
+function! s:OutputCancellation() abort
+  let source = s:Source('first output.fql', ['RETURN 1'])
+  call assert_equal('1', FerretVimTestTerminal(ferret#runtime#start(0, {})).result)
+  FerretOutput
+  let scratch = bufnr()
+  execute 'bdelete ' . source
+  call s:Source('second output.fql', ['WAIT(500ms)', 'RETURN 2'])
+  let sibling = ferret#runtime#start(0, {})
+  execute 'buffer ' . scratch
+  call assert_match('No active Ferret run for this buffer', execute('FerretCancel'))
+  call assert_equal('2', FerretVimTestTerminal(sibling).result)
+endfunction
+
+function! s:IntegerBindings() abort
+  call s:Source('integer.fql', ['RETURN @v'])
+  for number in [9007199254740991, 9007199254740992, 9007199254740994]
+    let run = ferret#runtime#start(0, {'parameters': {'v': number}})
+    call assert_equal(number, float2nr(str2float(FerretVimTestTerminal(run).result)))
+  endfor
+  for value in [9007199254740993, {'nested': [-9007199254740993]}]
+    let run = ferret#runtime#start(0, {'parameters': {'v': value}})
+    let result = FerretVimTestTerminal(run)
+    call assert_equal('configuration', result.kind)
+    let path = type(value) == v:t_dict ? 'parameters["v"]["nested"][0]' : 'parameters["v"]'
+    call assert_equal(0, stridx(result.text, path . ': integer '))
+    call assert_false(ferret#runtime#observation(run).admitted)
+  endfor
+endfunction
+
+function! s:SnapshotFiles() abort
+  return glob(fnamemodify(tempname(), ':h') . '/*/ferret-saved-source', 0, 1)
+endfunction
+
+function! s:SavedRevision() abort
+  let original = copy(g:ferret)
+  let config = getcwd() . '/held-discovery.json'
+  let gate = config . '.hold'
+  let baseline = s:SnapshotFiles()
+  try
+    call writefile(['{"defaultRuntime":"local","runtimes":[]}'], config)
+    let g:ferret = extend(copy(original), {'daemon_path': $EDITORIUM_VIM_CATALOG_PROXY, 'runtime_config': config})
+    let ready = {}
+    call ferret#runtime#catalog(1, function('s:CatalogDone', [ready]))
+    call assert_equal('', s:Until(ready))
+    call s:Source('revision.fql', ['RETURN 0'])
+    call setline(1, 'RETURN 1')
+    call writefile([], gate)
+    let held = {}
+    call ferret#runtime#catalog(0, function('s:CatalogDone', [held]))
+    let run = ferret#runtime#start(1, {})
+    call assert_equal(['RETURN 1'], readfile('revision.fql'))
+    call setline(1, 'RETURN 2')
+    write
+    call delete(gate)
+    let result = FerretVimTestTerminal(run)
+    call assert_equal('configuration', result.kind)
+    call assert_match('saved source changed', result.text)
+    call assert_equal(baseline, s:SnapshotFiles())
+
+    " Kill the bridge with a second snapshot waiting behind discovery.
+    call writefile([], gate)
+    let held = {}
+    call ferret#runtime#catalog(0, function('s:CatalogDone', [held]))
+    let run = ferret#runtime#start(0, {})
+    call assert_equal(len(baseline) + 1, len(s:SnapshotFiles()))
+    let pid = ferret#rpc#pid()
+    let jobs = filter(job_info(), {_, job -> job_info(job).process == pid})
+    call job_stop(jobs[0], 'kill')
+    call assert_equal('failed', FerretVimTestTerminal(run).outcome)
+    call assert_equal(baseline, s:SnapshotFiles())
+  finally
+    call delete(gate)
+    let g:ferret = original
+  endtry
+  call assert_equal('2', FerretVimTestTerminal(ferret#runtime#start(0, {})).result)
+  " Send failure must also release the snapshot.
+  call s:Throws({-> ferret#runtime#start(0, {'parameters': {'v': repeat('x', 1048576)}})}, 'message limit')
+  call assert_equal(baseline, s:SnapshotFiles())
+  " CRLF, no final newline, and more bytes than one bridge frame permits.
+  call writefile(['//' . repeat('x', 1048576) . "\r", 'RETURN 3'], 'large.fql', 'b')
+  edit large.fql
+  call assert_equal('3', FerretVimTestTerminal(ferret#runtime#start(0, {})).result)
+endfunction
+
 function! FerretVimRuntimeCases() abort
   let names = ['Commands', 'SaveAndRun', 'WriteModifiedAgain', 'FailuresAndRecovery',
-        \ 'CancellationAndReload', 'Configuration', 'BufferDeletion', 'Shutdown']
+        \ 'CancellationAndReload', 'Configuration', 'BufferDeletion', 'OutputCancellation',
+        \ 'IntegerBindings', 'SavedRevision', 'Shutdown']
   return map(names, {_, name -> [name, function('s:' . name)]})
 endfunction
