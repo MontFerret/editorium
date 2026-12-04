@@ -41,22 +41,26 @@ func runConformanceWorker(ctx context.Context, root string, plan conformance.Pla
 	if !ok {
 		return fmt.Errorf("missing conformance adapter for %s", worker.Editor)
 	}
-	host, err := detectHostFerretdTarget(runtime.GOOS, runtime.GOARCH)
-	if err != nil {
-		return err
-	}
-	if !plan.Preflight && plan.Profile != conformance.Development && worker.DaemonDigest == "" {
-		return fmt.Errorf("the expected official daemon checksum is unavailable")
-	}
-	started := time.Now()
-	daemon, err := acquireFerretd(ctx, root, host, nil)
-	record.DaemonMS = time.Since(started).Milliseconds()
-	if err != nil {
-		return err
-	}
-	if plan.DaemonVersion != daemon.Version || worker.DaemonArtifact != host.Artifact ||
-		worker.DaemonDigest != "" && worker.DaemonDigest != daemon.Digest {
-		return fmt.Errorf("acquired daemon differs from planned artifact %s", worker.DaemonArtifact)
+	var host ferretdTarget
+	var daemon acquiredFerretd
+	if worker.DaemonArtifact != "" {
+		host, err = detectHostFerretdTarget(runtime.GOOS, runtime.GOARCH)
+		if err != nil {
+			return err
+		}
+		if !plan.Preflight && plan.Profile != conformance.Development && worker.DaemonDigest == "" {
+			return fmt.Errorf("the expected official daemon checksum is unavailable")
+		}
+		started := time.Now()
+		daemon, err = acquireFerretd(ctx, root, host, nil)
+		record.DaemonMS = time.Since(started).Milliseconds()
+		if err != nil {
+			return err
+		}
+		if plan.DaemonVersion != daemon.Version || worker.DaemonArtifact != host.Artifact ||
+			worker.DaemonDigest != "" && worker.DaemonDigest != daemon.Digest {
+			return fmt.Errorf("acquired daemon differs from planned artifact %s", worker.DaemonArtifact)
+		}
 	}
 	if adapter.Prepare != nil {
 		started := time.Now()
@@ -122,8 +126,8 @@ func runConformanceWorker(ctx context.Context, root string, plan conformance.Pla
 			Revision: plan.Revision, Protocol: plan.Protocol, RunID: plan.Run, WorkerID: id,
 			DaemonVersion: daemon.Version, DaemonArtifact: host.Artifact, DaemonDigest: daemon.Digest,
 			ResultDirectory: destination, WireBinary: binary,
-			Prepare: func(_ context.Context, tmp string) (conformance.Host, error) {
-				return adapter.Host(root, tmp, host, daemon)
+			Prepare: func(ctx context.Context, tmp string) (conformance.Host, error) {
+				return adapter.Host(ctx, root, tmp, host, daemon)
 			},
 		}, scenario)
 		cancel()

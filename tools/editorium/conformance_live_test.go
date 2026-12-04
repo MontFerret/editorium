@@ -15,7 +15,7 @@ func TestEditorConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	editors := extensionNames()
+	editors := productionExtensionNames()
 	if selection := os.Getenv("EDITORIUM_TEST_EDITORS"); selection != "" {
 		editors = strings.Split(selection, ",")
 	}

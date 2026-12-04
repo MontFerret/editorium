@@ -35,6 +35,14 @@ type Worker struct {
 	ID, Editor, EditorProfile, ExpectedVersion, Platform, Runner string
 	JobName, DaemonArtifact, DaemonDigest                        string
 	Enforced                                                     bool
+	Experimental                                                 bool `json:",omitempty"`
+}
+
+func (w Worker) ExpectedDaemonVersion(pin string) string {
+	if w.DaemonArtifact == "" {
+		return ""
+	}
+	return pin
 }
 
 type Cell struct {
@@ -103,6 +111,9 @@ func GeneratePlan(plan Plan, policies map[string]Policy, cases []Case) (Plan, er
 				cell.Outcome, cell.Reason = NotImplemented, "product capability planned in central policy"
 			default:
 				cell.Execute = selectedCase(plan.Selection, scenario.ID) && (requirement == Required || plan.Profile == Development && !plan.RequiredOnly)
+				if cell.Execute && worker.DaemonArtifact == "" && !scenario.withoutDaemon {
+					return plan, fmt.Errorf("%s requires a daemon for %s", worker.ID, scenario.ID)
+				}
 				if !cell.Execute {
 					cell.Outcome, cell.Reason = NotExecuted, "outside the selected profile or case filter"
 				}
@@ -171,7 +182,7 @@ func (p Plan) Validate() error {
 	}
 	workers := make(map[string]Worker)
 	for _, worker := range p.Workers {
-		if worker.ID == "" || worker.Editor == "" || worker.Platform == "" || worker.EditorProfile == "" || worker.DaemonArtifact == "" || workers[worker.ID].ID != "" {
+		if worker.ID == "" || worker.Editor == "" || worker.Platform == "" || worker.EditorProfile == "" || worker.DaemonArtifact == "" && worker.DaemonDigest != "" || workers[worker.ID].ID != "" {
 			return fmt.Errorf("invalid or duplicate worker %q", worker.ID)
 		}
 		workers[worker.ID] = worker

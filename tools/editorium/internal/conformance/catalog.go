@@ -10,6 +10,7 @@ type Case struct {
 	runtime                      func(*runtimeSession) error
 	debugger                     func(*debugSession) error
 	wire                         bool
+	withoutDaemon                bool
 	observations                 map[string][]int
 }
 
@@ -19,6 +20,8 @@ func Select(filter string) []Case {
 	language := func(id string, extraContracts, files, ops []string, run func(*languageSession) error) Case {
 		return Case{ID: id, contracts: append([]string{id}, extraContracts...), files: files, operations: append([]string{"document.open", "shutdown"}, ops...), language: run}
 	}
+	fileRecognition := language("language.file-recognition", nil, []string{query, "language/control.txt"}, []string{"document.create", "document.close", "server.status"}, recognition)
+	fileRecognition.withoutDaemon = true
 	cases := []Case{
 		Case{ID: CaseID, contracts: []string{"runtime.discover", "runtime.select-named", "debugger.breakpoint", "debugger.frames", "debugger.locals", "debugger.lifecycle"}, files: []string{"breakpoint-inspection.fql"}, operations: operations, wire: true}.
 			observing("runtime.discover").
@@ -27,7 +30,7 @@ func Select(filter string) []Case {
 			observing("debugger.frames", 0).
 			observing("debugger.locals", 0).
 			observing("debugger.lifecycle", 0),
-		language("language.file-recognition", nil, []string{query, "language/control.txt"}, []string{"document.create", "document.close", "server.status"}, recognition),
+		fileRecognition,
 		language("language.diagnostics", []string{"language.document-sync"}, []string{query, sibling, "language/invalid.fql"}, []string{"document.edit", "document.read", "document.save", "document.close", "diagnostics"}, diagnosticChanges),
 		language("language.completion", nil, []string{query}, []string{"document.edit", "completion", "completion.accept", "diagnostics"}, completions),
 		language("language.hover", []string{"language.definition"}, []string{query}, []string{"hover", "definition", "diagnostics", "document.edit"}, symbolInformation),

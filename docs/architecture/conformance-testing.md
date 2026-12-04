@@ -2,6 +2,10 @@
 
 The shared conformance suite covers language, debugging, execution, and runtime management against the production VS Code and JetBrains integrations. Go owns the fixtures, expected observations, deadlines and assertions. Each case opens a fresh native editor host and workspace.
 
+The experimental Vim integration runs the shared file-recognition case and a
+native static-language suite in console Vim. Its dedicated CI report strictly
+checks this scope.
+
 The original 44-contract audit covered commit `66f68f1`. Its native test references remain in the inventory below. The debugger and language qualification records identify the builds and hosts used for shared testing.
 
 ## Architecture at a glance
@@ -13,11 +17,13 @@ flowchart TD
     CLI["make test · SUITE=conformance"] --> Go["Go runner: catalog, scenarios, assertions, deadlines"]
     Go --> VS["VS Code attempt: Mocha host and native driver"]
     Go --> JB["JetBrains attempt: Gradle platform test and native driver"]
+    Go --> VI["Vim attempt: console Vim and native driver"]
     subgraph V["Isolated VS Code attempt"]
         VS --> VP["Production extension and editor APIs"]
         VP --> VD["Pinned ferretd"]
         VD --> VW["Wire fixture, if required"]
     end
+    VI --> VIP["Production Vim runtime files"]
     subgraph J["Isolated JetBrains attempt"]
         JB --> JP["Production plugin and IDE APIs"]
         JP --> JD["Pinned ferretd"]
@@ -25,6 +31,7 @@ flowchart TD
     end
     VS -.->|Native observations| Go
     JB -.->|Native observations| Go
+    VI -.->|Native observations| Go
     VW -.->|Fixture events| Go
     JW -.->|Fixture events| Go
     Go --> E["Per-attempt results, traces, logs and cleanup evidence"]
@@ -38,6 +45,7 @@ The Go runner owns the expectations and fixture lifecycle. The authenticated loo
 make test SUITE=conformance CASE=language
 make test vscode SUITE=conformance CASE=language
 make test jetbrains SUITE=conformance CASE=language.diagnostics
+make test vim SUITE=conformance CASE=language.file-recognition
 make test SUITE=conformance CASE=debugger
 make test vscode SUITE=conformance CASE=debugger
 make test jetbrains SUITE=conformance CASE=debugger.lazy-pages.wire
@@ -50,9 +58,32 @@ make test jetbrains SUITE=conformance CASE=runtime
 make test SUITE=conformance
 ```
 
-The catalog accepts a case ID or complete dot-delimited domain prefix. An unknown suite or empty selection fails. Unscoped commands run each selected case on both editors. A failed case leaves sibling subtests eligible to run. Observation is active for both editors. Ordinary tests retain the existing native gate during observation. Use `SUITE=native` to explicitly select the native suite.
+The catalog accepts a case ID or complete dot-delimited domain prefix. An unknown suite or empty selection fails. Unscoped commands select VS Code and JetBrains. A failed case leaves sibling subtests eligible to run. Observation is active for both production editors. Ordinary tests retain the existing native gate during observation. Use `SUITE=native` to explicitly select the native suite.
 
-Each Go run writes an expected `plan.json` under `.dist/conformance/<run>/`. Attempts live under `results/<worker>/<attempt>/` and retain `result.json`, editor output, the authenticated bridge trace, fixture traces, and available native logs. Results identify the observed editor build, platform, revision, daemon archive and digest, profile, duration, phase, and cleanup. The bridge trace omits the authentication token. The local `report/` directory contains the same four report files as CI. Historical attempt directories retain their original evidence format. [Case registry](../../tools/editorium/internal/conformance/catalog.go) · [Worker](../../tools/editorium/conformance_worker.go)
+Each Go run writes an expected `plan.json` under `.dist/conformance/<run>/`. Attempts live under `results/<worker>/<attempt>/` and retain `result.json`, editor output, the authenticated bridge trace, fixture traces, and available native logs. Results identify the observed editor build, platform, revision, profile, duration, phase, and cleanup. Daemon-backed workers also record the daemon archive and digest. The bridge trace omits the authentication token. The local `report/` directory contains the same four report files as CI. Historical attempt directories retain their original evidence format. [Case registry](../../tools/editorium/internal/conformance/catalog.go) · [Worker](../../tools/editorium/conformance_worker.go)
+
+### Vim driver
+
+The runner launches classic Vim in silent Ex mode with a temporary workspace,
+an isolated configuration, and the actual plugin on `runtimepath`. The
+test-only Vimscript driver uses Vim's `+channel` feature to speak the existing
+loopback protocol. It observes buffer filetypes and identities through Vim's
+normal open, create, close, and reopen operations. The live assertion and
+report replay check the same ordered observations. The shared runner owns
+process teardown and temporary files.
+
+The catalog requires `language.file-recognition` for Vim. Native Vim tests
+exercise lexical highlight groups and buffer options. The shared highlighting
+contract covers semantic tokens from a language server. The experimental policy
+marks server-backed language features as unsupported and runtime, execution,
+and debugging as planned. Vim has no accepted shared coverage gaps.
+
+Vim workers retain candidate and protocol provenance with empty daemon fields
+in their attempt and native records. The planner skips daemon acquisition for
+these workers and rejects a daemon-dependent scenario in their plan. The CI
+report reuses the shared evidence validator with a Vim-scoped plan. The
+production admission matrix continues to use the same six workers. See the
+[Vim guide](../../extensions/vim/README.md) for installation and local checks.
 
 ## Existing test environments
 
@@ -750,8 +781,8 @@ the independent qualification outcome in the conformance report.
 | Profile | Scope |
 | --- | --- |
 | Development | The current host, selected editors, and an optional case ID or domain. |
-| PR | Required scenarios on each supported CI host for every affected editor. |
-| Admission | Every registered editor and all hosted targets on one clean candidate. The report always requires a passing verdict. |
+| PR | Required scenarios on each hosted target for every affected production editor. Vim uses a dedicated, strict PR profile. |
+| Admission | Every production editor and all hosted targets on one clean candidate. The report always requires a passing verdict. |
 | Release | All required targets for the integration at the tagged revision. Local release preflight records the base revision and proposed manifest blobs for the current host. |
 
 The Editorium validation workflow delegates affected-editor selection to Go. A
@@ -765,7 +796,8 @@ worker requires exactly one completed, successful Actions job from the planned
 run and attempt. Missing job evidence prevents qualification. The coverage matrix describes
 registered observations and complementary tests. The conformance matrix records
 actual outcomes. Worker artifacts named `conformance-worker-<worker>-<attempt>`
-contain the original attempts. Their worker records include setup, daemon and
+contain the original attempts. Vim uses `vim-conformance-worker-<worker>-<attempt>`.
+Worker records include setup, daemon and
 fixture build timings, and available cache hits. For a blocked or missing cell,
 check the worker status and setup steps first, then the attempt's failure phase
 and logs. Use a full workflow rerun for a fresh qualification attempt.

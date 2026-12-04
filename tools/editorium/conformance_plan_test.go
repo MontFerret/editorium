@@ -19,7 +19,7 @@ func TestQualificationInventoryMatchesArchitectureGuide(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, row := range report.Coverage {
-		for _, editor := range extensionNames() {
+		for _, editor := range productionExtensionNames() {
 			if row.NativeEvidence[editor] == "" {
 				t.Errorf("%s is missing its %s inventory reference", row.ID, editor)
 			}
@@ -31,6 +31,9 @@ func TestQualificationPlansAllCurrentEditorTargets(t *testing.T) {
 	plan := conformance.Plan{Run: "run", Revision: "revision", Protocol: "protocol", DaemonVersion: "alpha", Profile: conformance.PullRequest}
 	policies := make(map[string]conformance.Policy)
 	for _, integration := range conformanceIntegrations {
+		if integration.Experimental {
+			continue
+		}
 		profile, version, err := integration.Profile(editoriumTestRepositoryRoot(t))
 		if err != nil {
 			t.Fatal(err)
@@ -72,7 +75,8 @@ func TestReportScopeRejectsPartialCandidates(t *testing.T) {
 		editors     []string
 		valid       bool
 	}{
-		{conformance.Admission, "editorium", "admission", extensionNames(), true},
+		{conformance.Admission, "editorium", "admission", productionExtensionNames(), true},
+		{conformance.PullRequest, "vim", "pr", []string{"vim"}, true},
 		{conformance.Admission, "editorium", "admission", []string{"vscode"}, false},
 		{conformance.Release, "vscode", "release", []string{"jetbrains"}, false},
 		{conformance.PullRequest, "vscode", "release", []string{"vscode"}, false},

@@ -19,6 +19,9 @@ import (
 var commitHash = regexp.MustCompile("^[0-9a-f]{40}$")
 
 func buildConformancePlan(ctx context.Context, root string, editors []string, plan conformance.Plan) (conformance.Plan, error) {
+	if err := validateQualificationEditors(editors, plan.Profile); err != nil {
+		return plan, err
+	}
 	plan.Editors = slices.Clone(editors)
 	plan.Run = qualificationRunID()
 	if plan.Run == "" {
@@ -55,45 +58,24 @@ func buildConformancePlan(ctx context.Context, root string, editors []string, pl
 	platforms := qualificationHosts()
 	local := plan.Profile == conformance.Development || plan.Preflight
 	if local {
-		host, err := detectHostFerretdTarget(runtime.GOOS, runtime.GOARCH)
-		if err != nil {
-			return plan, err
-		}
-		platforms = []vscodeTarget{{Platform: runtime.GOOS, Architecture: runtime.GOARCH, FerretdTargetID: host.ID}}
+		platforms = []vscodeTarget{{Platform: runtime.GOOS, Architecture: runtime.GOARCH}}
 	}
 	policies := make(map[string]conformance.Policy)
 	for _, editor := range editors {
-		adapter, ok := conformanceAdapter(editor)
-		if !ok {
-			return plan, fmt.Errorf("integration %s has no conformance adapter", editor)
-		}
-		hostProfile, version, err := adapter.Profile(root)
-		if err != nil {
-			return plan, err
-		}
+		adapter, _ := conformanceAdapter(editor)
 		if adapter.Policy == nil {
 			return plan, fmt.Errorf("missing capability declaration for %s", editor)
 		}
 		policies[editor] = adapter.Policy()
 		for _, platform := range platforms {
-			target, err := resolveFerretdTarget(platform.FerretdTargetID)
+			worker, err := plannedConformanceWorker(root, adapter, platform, local)
 			if err != nil {
 				return plan, err
 			}
-			plan.Workers = append(plan.Workers, conformance.Worker{
-				ID:     strings.Join([]string{editor, platform.Platform, platform.Architecture}, "-"),
-				Editor: editor, EditorProfile: hostProfile, ExpectedVersion: version,
-				Platform: platform.Platform + "/" + platform.Architecture, Runner: platform.Runner,
-				NativeSuites:   adapter.NativeSuites,
-				JobName:        adapter.JobLabel + " (" + platform.Runner + ")",
-				DaemonArtifact: target.Artifact, Enforced: adapter.Enforced,
-			})
+			plan.Workers = append(plan.Workers, worker)
 		}
 	}
-	if plan.Profile == conformance.Admission && !slices.Equal(editors, extensionNames()) {
-		return plan, fmt.Errorf("admission requires all registered editors")
-	}
-	if !local && len(editors) != 0 {
+	if !local && slices.ContainsFunc(plan.Workers, func(w conformance.Worker) bool { return w.DaemonArtifact != "" }) {
 		_, checksums, err := fetchFerretdChecksums(ctx, plan.DaemonVersion, nil)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "qualification checksum prerequisite: %v\n", err)
@@ -103,6 +85,47 @@ func buildConformancePlan(ctx context.Context, root string, editors []string, pl
 		}
 	}
 	return conformance.GeneratePlan(plan, policies, conformance.Select(""))
+}
+
+func plannedConformanceWorker(root string, adapter conformanceIntegration, host vscodeTarget, local bool) (conformance.Worker, error) {
+	platform := host.Platform + "/" + host.Architecture
+	profile, version, err := adapter.Profile(root)
+	if err != nil {
+		return conformance.Worker{}, err
+	}
+	if !local && adapter.HostedProfile != nil {
+		profile, version = adapter.HostedProfile(platform)
+	}
+	worker := conformance.Worker{
+		ID:     strings.Join([]string{adapter.Name, host.Platform, host.Architecture}, "-"),
+		Editor: adapter.Name, EditorProfile: profile, ExpectedVersion: version,
+		Platform: platform, Runner: host.Runner, NativeSuites: adapter.NativeSuites,
+		JobName: adapter.JobLabel + " (" + host.Runner + ")", Enforced: adapter.Enforced, Experimental: adapter.Experimental,
+	}
+	if !adapter.Daemonless {
+		target, err := detectHostFerretdTarget(host.Platform, host.Architecture)
+		if err != nil {
+			return worker, err
+		}
+		worker.DaemonArtifact = target.Artifact
+	}
+	return worker, nil
+}
+
+func validateQualificationEditors(editors []string, profile conformance.Profile) error {
+	if err := validateExtensions(editors); err != nil {
+		return err
+	}
+	if profile == conformance.Admission && !slices.Equal(editors, productionExtensionNames()) {
+		return fmt.Errorf("admission requires all production editors")
+	}
+	for _, editor := range editors {
+		adapter, _ := conformanceAdapter(editor)
+		if adapter.Experimental && (profile == conformance.Release || profile == conformance.PullRequest && len(editors) != 1) {
+			return fmt.Errorf("experimental editor %s requires a dedicated PR or development plan", editor)
+		}
+	}
+	return nil
 }
 
 func qualificationHosts() []vscodeTarget {
@@ -133,12 +156,13 @@ func qualificationRunID() string {
 }
 
 func affectedConformanceEditors(ctx context.Context, root, base string) []string {
+	production := productionExtensionNames()
 	if !commitHash.MatchString(base) {
-		return extensionNames()
+		return production
 	}
 	paths, err := commandOutput(ctx, root, nil, "git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--")
 	if err != nil {
-		return extensionNames()
+		return production
 	}
 	selected := make(map[string]bool)
 	for path := range strings.SplitSeq(paths, "\x00") {
@@ -147,12 +171,12 @@ func affectedConformanceEditors(ctx context.Context, root, base string) []string
 		}
 		owner := conformanceChangeOwner(path)
 		if owner == "" {
-			return extensionNames()
+			return production
 		}
 		selected[owner] = true
 	}
 	var result []string
-	for _, name := range extensionNames() {
+	for _, name := range production {
 		if selected[name] {
 			result = append(result, name)
 		}
@@ -169,7 +193,9 @@ func conformanceChangeOwner(path string) string {
 			path == "tools/editorium/"+name+".go" ||
 			path == "tools/editorium/"+name+"_test.go" ||
 			path == "tools/editorium/"+name+"_conformance.go" ||
-			path == "tools/editorium/"+name+"_conformance_test.go" {
+			path == "tools/editorium/"+name+"_conformance_test.go" ||
+			path == "tools/editorium/"+name+"_package.go" ||
+			path == "tools/editorium/"+name+"_package_test.go" {
 			return name
 		}
 	}
@@ -277,58 +303,37 @@ func validateConformancePlanInputs(ctx context.Context, root string, plan confor
 			return fmt.Errorf("hosted qualification requires the exact clean checkout for %s", plan.Revision)
 		}
 	}
-	if plan.Profile == conformance.Admission && !slices.Equal(plan.Editors, extensionNames()) {
-		return fmt.Errorf("admission requires all registered editors")
-	}
-	if err := validateExtensions(plan.Editors); err != nil {
+	if err := validateQualificationEditors(plan.Editors, plan.Profile); err != nil {
 		return err
 	}
 	policies := make(map[string]conformance.Policy)
-	for _, worker := range plan.Workers {
-		adapter, ok := conformanceAdapter(worker.Editor)
-		if !ok {
-			return fmt.Errorf("missing policy for editor %s", worker.Editor)
-		}
-		profile, editorVersion, err := adapter.Profile(root)
-		if err != nil {
-			return err
-		}
-		if worker.EditorProfile != profile || worker.ExpectedVersion != editorVersion || worker.Enforced != adapter.Enforced || !slices.Equal(worker.NativeSuites, adapter.NativeSuites) {
-			return fmt.Errorf("worker %s does not match the registered editor profile", worker.ID)
-		}
-		if worker.JobName != adapter.JobLabel+" ("+worker.Runner+")" {
-			return fmt.Errorf("worker %s does not match the registered job name", worker.ID)
-		}
-		if adapter.Policy == nil {
-			return fmt.Errorf("missing capability declaration for %s", worker.Editor)
-		}
-		policies[worker.Editor] = adapter.Policy()
-	}
-	if len(policies) != len(plan.Editors) {
-		return fmt.Errorf("qualification plan does not contain all selected editors")
+	local := plan.Profile == conformance.Development || plan.Preflight
+	hosts := qualificationHosts()
+	if local {
+		hosts = []vscodeTarget{{Platform: runtime.GOOS, Architecture: runtime.GOARCH}}
 	}
 	for _, editor := range plan.Editors {
-		if _, ok := policies[editor]; !ok {
-			return fmt.Errorf("qualification plan omits selected editor %s", editor)
+		adapter, _ := conformanceAdapter(editor)
+		if adapter.Policy == nil {
+			return fmt.Errorf("missing capability declaration for %s", editor)
 		}
-	}
-	if plan.Profile != conformance.Development && !plan.Preflight {
-		for editor := range policies {
-			for _, host := range qualificationHosts() {
-				id := strings.Join([]string{editor, host.Platform, host.Architecture}, "-")
-				worker, ok := plan.Worker(id)
-				target, err := resolveFerretdTarget(host.FerretdTargetID)
-				if err != nil {
-					return err
-				}
-				if !ok || worker.DaemonArtifact != target.Artifact || worker.Platform != host.Platform+"/"+host.Architecture || worker.Runner != host.Runner {
-					return fmt.Errorf("qualification plan is missing its expected worker %s", id)
-				}
+		policies[editor] = adapter.Policy()
+		for _, host := range hosts {
+			expected, err := plannedConformanceWorker(root, adapter, host, local)
+			if err != nil {
+				return err
+			}
+			worker, ok := plan.Worker(expected.ID)
+			if expected.DaemonArtifact != "" {
+				expected.DaemonDigest = worker.DaemonDigest
+			}
+			if !ok || !reflect.DeepEqual(worker, expected) {
+				return fmt.Errorf("qualification plan does not match expected worker %s", expected.ID)
 			}
 		}
-		if len(plan.Workers) != len(policies)*len(qualificationHosts()) {
-			return fmt.Errorf("qualification plan includes an unexpected worker")
-		}
+	}
+	if len(plan.Workers) != len(policies)*len(hosts) {
+		return fmt.Errorf("qualification plan includes an unexpected worker")
 	}
 	originalCells := plan.Cells
 	plan.Cells = nil

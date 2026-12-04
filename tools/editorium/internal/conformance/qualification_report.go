@@ -235,11 +235,14 @@ func Aggregate(plan Plan, evidence fs.FS, cases []Case, strict bool, jobs ...Hos
 func validateAttempt(r result, path string, plan Plan, worker Worker, scenario Case, files fs.FS) error {
 	dir := filepath.ToSlash(filepath.Dir(path))
 	if r.SchemaVersion != SchemaVersion || r.RunID != plan.Run || r.Profile != plan.Profile ||
-		r.Revision != plan.Revision || r.Protocol != plan.Protocol || r.DaemonVersion != plan.DaemonVersion ||
+		r.Revision != plan.Revision || r.Protocol != plan.Protocol || r.DaemonVersion != worker.ExpectedDaemonVersion(plan.DaemonVersion) ||
 		r.Editor != worker.Editor || r.Platform != worker.Platform || r.EditorProfile != worker.EditorProfile ||
 		r.DaemonArtifact != worker.DaemonArtifact || !slices.Equal(r.Contracts, scenario.contracts) ||
 		r.AttemptID == "" || r.AttemptID != filepath.Base(dir) || r.Evidence != r.AttemptID {
 		return fmt.Errorf("result metadata does not match its expected cell or run")
+	}
+	if worker.DaemonArtifact == "" && (!scenario.withoutDaemon || r.DaemonDigest != "") {
+		return fmt.Errorf("unexpected daemon evidence for %s", worker.ID)
 	}
 	if r.ElapsedMS < 0 || r.InitializationMS < 0 || r.ExecutionMS < 0 || r.CleanupMS < 0 {
 		return fmt.Errorf("invalid result timing")
@@ -259,10 +262,12 @@ func validateAttempt(r result, path string, plan Plan, worker Worker, scenario C
 	default:
 		return fmt.Errorf("worker cannot claim outcome %q", r.Outcome)
 	}
-	if r.EditorVersion == "" || worker.ExpectedVersion != "" && r.EditorVersion != worker.ExpectedVersion ||
-		plan.Profile != Development && !plan.Preflight && worker.DaemonDigest == "" ||
-		!validDigest(r.DaemonDigest) || worker.DaemonDigest != "" && r.DaemonDigest != worker.DaemonDigest {
-		return fmt.Errorf("passing result has incorrect editor build or daemon digest")
+	if r.EditorVersion == "" || worker.ExpectedVersion != "" && r.EditorVersion != worker.ExpectedVersion {
+		return fmt.Errorf("passing result has incorrect editor build")
+	}
+	if worker.DaemonArtifact != "" && (plan.Profile != Development && !plan.Preflight && worker.DaemonDigest == "" ||
+		!validDigest(r.DaemonDigest) || worker.DaemonDigest != "" && r.DaemonDigest != worker.DaemonDigest) {
+		return fmt.Errorf("passing result has incorrect daemon digest")
 	}
 	if r.Error != "" || r.FailurePhase != "" || r.Cleanup["bridge"] != "closed" || r.Cleanup["temporary environment"] != "closed" {
 		return fmt.Errorf("passing result lacks successful bridge and temporary environment cleanup")

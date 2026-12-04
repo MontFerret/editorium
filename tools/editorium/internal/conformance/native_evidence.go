@@ -278,13 +278,15 @@ func verifyNativeReports(files fs.FS, plan Plan, record NativeRecord) error {
 }
 
 func validateNativeRecord(record NativeRecord, plan Plan, worker Worker) error {
-	if record.SchemaVersion != SchemaVersion || record.Profile != plan.Profile || record.Run != plan.Run || record.Revision != plan.Revision || record.Protocol != plan.Protocol || record.DaemonVersion != plan.DaemonVersion || !reflect.DeepEqual(record.Worker, worker) {
+	if record.SchemaVersion != SchemaVersion || record.Profile != plan.Profile || record.Run != plan.Run || record.Revision != plan.Revision || record.Protocol != plan.Protocol || record.DaemonVersion != worker.ExpectedDaemonVersion(plan.DaemonVersion) || !reflect.DeepEqual(record.Worker, worker) {
 		return fmt.Errorf("native suite metadata differs from expected worker %s", worker.ID)
 	}
 	if record.DurationMS < 0 || (record.Outcome != Passed && record.Outcome != Failed) || record.Outcome == Passed && record.Detail != "" {
 		return fmt.Errorf("invalid native suite outcome for %s", worker.ID)
 	}
-	if record.Outcome == Passed && len(worker.NativeSuites) > 0 && (!validDigest(record.ObservedDaemonDigest) || worker.DaemonDigest != "" && worker.DaemonDigest != record.ObservedDaemonDigest) {
+	if worker.DaemonArtifact == "" && record.ObservedDaemonDigest != "" ||
+		worker.DaemonArtifact != "" && record.Outcome == Passed && len(worker.NativeSuites) > 0 &&
+			(!validDigest(record.ObservedDaemonDigest) || worker.DaemonDigest != "" && worker.DaemonDigest != record.ObservedDaemonDigest) {
 		return fmt.Errorf("native daemon digest differs from expected worker %s", worker.ID)
 	}
 	return nil

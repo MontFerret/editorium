@@ -7,20 +7,21 @@ Paths and commands in this guide are relative to the repository root.
 Run Make from the repository root. Use `make help` for supported arguments,
 `tools/editorium/go.mod` for Go requirements, and the extension manifests and
 validation workflows for the Node, Java, Gradle, and editor versions. Native
-checks require the pinned editor and daemon artifacts plus the applicable
-platform dependencies. See the [VS Code guide](../extensions/vscode/README.md)
-and [JetBrains guide](../extensions/jetbrains/README.md) for setup.
+checks use each integration's toolchain. See the [VS Code guide](../extensions/vscode/README.md),
+[JetBrains guide](../extensions/jetbrains/README.md), and [Vim guide](../extensions/vim/README.md)
+for setup.
 
 | Scope | Existing checks |
 | --- | --- |
 | Focused conformance tooling | `go -C tools/editorium test -count=1 -v ./internal/conformance -run '^TestCaseSelection$'` |
 | Ordinary pre-PR | `make test vscode` or `make test jetbrains` for the owning integration. Use unscoped `make test` for tooling and both integrations. Select `SUITE=native` for native-only testing. Ordinary tests include required conformance after activation on the qualified host. |
+| Experimental Vim | `make test vim SUITE=native`, `make test vim SUITE=conformance`, `make package vim`, `make package-check vim`, `make test-installed vim`. |
 | Shared language, execution, runtime, or debugger behavior | Select the relevant case or domain through `make test [extension ...] SUITE=conformance CASE=<id-or-domain>`. Use the [shared guide](architecture/conformance-testing.md#running-the-shared-cases) for case names, drivers, and output artifacts. |
 | Protocol and distribution | Use `make proto-check <extension>` for schema/client drift. Select relevant `make package`, `make package-check`, and installed validation commands for distribution changes. Use CI for the supported platform coverage. |
 
 A focused Go pass needs evidence that the selected case ran. A native
-conformance pass needs the recorded case identity, host, editor and daemon
-versions, and cleanup evidence from `result.json`. Use the native CI matrix
+conformance pass needs the recorded case identity, host, editor version, daemon
+version when used, and cleanup evidence from `result.json`. Use the native CI matrix
 and installed-package checks for their separate evidence. An unknown
 conformance selection must fail before native setup. The broader qualification
 work is tracked in [Editorium #32](https://github.com/MontFerret/editorium/issues/32).
@@ -123,6 +124,7 @@ Begin in the subsystem that owns the requested behavior:
 | Shared protocol inputs | `shared/proto` |
 | VS Code integration | `extensions/vscode` |
 | JetBrains integration | `extensions/jetbrains` |
+| Experimental Vim integration | `extensions/vim` |
 | CI and editor publishing automation | `.github/workflows` |
 | Repository-level overview and development documentation | `README.md`, `docs/` |
 | Editor-specific product/development docs | integration-local docs |
@@ -182,7 +184,10 @@ Command support is not identical across integrations:
 * `prepare`, `build`, `test`, `lint`, `clean`, `package`, `package-check`, and
   protobuf client generation/checking support both VS Code and JetBrains.
 * `install`, `test-installed`, and target-matrix generation currently
-  support VS Code only.
+  support VS Code. Vim supports `test-installed` against its universal ZIP.
+* Vim uses explicit `test`, `lint`, `clean`, `package`, `package-check`, and
+  `test-installed` commands. Unscoped commands continue to select the two
+  production integrations.
 * `make ci-matrix vscode` and the Go tool's `release-ci` commands are internal CI
   entrypoints. They must remain implementations behind Make/workflows, not a
   second contributor-facing command surface.

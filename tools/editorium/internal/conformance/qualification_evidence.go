@@ -73,6 +73,8 @@ func validateLaunchEvidence(files fs.FS, scenario Case, r result) error {
 	documents := make(map[string]observation)
 	var replay languageReplay
 	switch scenario.ID {
+	case "language.file-recognition":
+		replay = &recognitionReplay{}
 	case "language.completion":
 		replay = &completionReplay{}
 	case "language.diagnostics":
@@ -284,6 +286,9 @@ func validateLanguageReply(method string, data json.RawMessage, documents map[st
 		}
 		if server.PID == nil || *server.PID < 0 || method == "server.disrupt" && server.Failure == "" {
 			return fmt.Errorf("missing server observation")
+		}
+		if replay != nil {
+			return replay.observe(method, observation{PID: *server.PID, Failure: server.Failure})
 		}
 		return nil
 	}

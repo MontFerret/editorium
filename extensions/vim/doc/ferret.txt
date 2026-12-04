@@ -1,0 +1,26 @@
+*ferret.txt*   Ferret integration for Vim
+
+FERRET FOR VIM                                                   *ferret*
+
+Editorium detects .fql files, highlights Ferret v2 syntax, and sets Ferret
+comment leaders. Indentation follows your Vim settings. Enable filetype
+plugins and syntax in your vimrc: >
+
+    filetype plugin on
+    syntax enable
+<
+For a local checkout, add its extensions/vim directory to 'runtimepath'
+before these commands. To install the standalone ZIP as a native package,
+extract its ferret-vim directory under pack/ferret/start in your Vim user
+directory. See |packages| and |'packpath'|.
+
+Use an after/ftplugin/ferret.vim file in your user runtime to customize
+Ferret buffer options. Use :setlocal filetype? to check detection and
+:scriptnames to check which runtime files loaded. For a checkout without
+help tags, run :helptags on its extensions/vim/doc directory.
+
+This experimental integration targets Vim 9 and requires no daemon for
+editing. Runtime execution, debugging, and semantic language services are
+outside the foundation milestone.
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

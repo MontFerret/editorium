@@ -39,8 +39,8 @@ func runConformanceNative(ctx context.Context, root string, plan conformance.Pla
 	if err != nil {
 		return errors.Join(err, nativeWithoutEvidence(ctx, root, adapter, environment, err))
 	}
-	record := conformance.NativeRecord{Profile: plan.Profile, SchemaVersion: conformance.SchemaVersion, Run: plan.Run, Revision: plan.Revision, Protocol: plan.Protocol, DaemonVersion: plan.DaemonVersion, Worker: worker, Outcome: conformance.Passed}
-	environment = append(environment, "EDITORIUM_NATIVE_REPORTS="+reports)
+	record := conformance.NativeRecord{Profile: plan.Profile, SchemaVersion: conformance.SchemaVersion, Run: plan.Run, Revision: plan.Revision, Protocol: plan.Protocol, DaemonVersion: worker.ExpectedDaemonVersion(plan.DaemonVersion), Worker: worker, Outcome: conformance.Passed}
+	environment = append(environment, "EDITORIUM_NATIVE_REPORTS="+reports, "EDITORIUM_NATIVE_EDITOR_VERSION="+worker.ExpectedVersion)
 	start := time.Now()
 	var nativeErr error
 	if adapter.Test != nil {

@@ -20,6 +20,16 @@ func extensionNames() []string {
 	return names
 }
 
+func productionExtensionNames() []string {
+	var names []string
+	for _, integration := range conformanceIntegrations {
+		if !integration.Experimental {
+			names = append(names, integration.Name)
+		}
+	}
+	return names
+}
+
 func validateExtensions(names []string) error {
 	available := extensionNames()
 	known := make(map[string]struct{}, len(available))
@@ -52,7 +62,7 @@ func runExtensions(ctx context.Context, root, operation string, names []string) 
 
 	unscoped := len(names) == 0
 	if unscoped {
-		names = extensionNames()
+		names = productionExtensionNames()
 	}
 
 	if err := validateExtensions(names); err != nil {
@@ -117,6 +127,8 @@ func runExplicitExtension(ctx context.Context, root, operation, name string) err
 		}
 	case "vscode":
 		return runExplicitVSCodeOperation(ctx, root, operation)
+	case "vim":
+		return runVimDistribution(ctx, root, operation)
 	default:
 		return fmt.Errorf("extension %q does not implement %s", name, operation)
 	}
