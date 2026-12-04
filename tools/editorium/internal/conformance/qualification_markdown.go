@@ -5,12 +5,20 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	maxSummaryBytes = 128 * 1024
+	maxDetailBytes  = 512
 )
 
 func summaryMarkdown(report Report) string {
 	var out strings.Builder
 	plan := report.Plan
 	fmt.Fprintf(&out, "# Editorium conformance\n\nProfile **%s** · revision `%s` · repository daemon pin `%s`\n\n", plan.Profile, plan.Revision, plan.DaemonVersion)
+	fmt.Fprintf(&out, "Required profile satisfied: **%t** · Gate passed: **%t**\n\n", report.Qualified, report.GatePassed)
 	if plan.NoChanges {
 		out.WriteString("No affected integration selected by the change planner.\n")
 		return out.String()
@@ -18,13 +26,16 @@ func summaryMarkdown(report Report) string {
 	if plan.WorkingCopy || plan.Preflight || plan.Selection != "" {
 		fmt.Fprintf(&out, "Scoped evidence (working copy %t, release preflight %t, selection %q).\n\n", plan.WorkingCopy, plan.Preflight, plan.Selection)
 	}
-	fmt.Fprintf(&out, "Required profile satisfied: **%t** · Gate passed: **%t**\n\n", report.Qualified, report.GatePassed)
-	out.WriteString("| Editor | Host | Mode | Passed | Failed | Blocked | Missing evidence | Not executed | Unsupported | Not implemented | Accepted gaps |\n| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
+	out.WriteString("| Editor | Platform | Mode | Passed | Failed | Blocked | Missing evidence | Not executed | Unsupported | Not implemented | Accepted gaps |\n| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
 	for _, worker := range plan.Workers {
 		counts, exceptions := make(map[Outcome]int), 0
 		for _, row := range report.Cells {
 			if row.Worker == worker.ID {
-				counts[row.Outcome]++
+				outcome := row.Outcome
+				if row.NativeOutcome != "" {
+					outcome = row.NativeOutcome
+				}
+				counts[outcome]++
 				if row.Exception != nil {
 					exceptions++
 				}
@@ -38,6 +49,15 @@ func summaryMarkdown(report Report) string {
 		}
 		fmt.Fprintf(&out, "| %s | %s | %s | %d | %d | %d | %d | %d | %d | %d | %d |\n", worker.Editor, worker.Platform, mode,
 			counts[Passed], counts[Failed], counts[Blocked], counts[MissingEvidence], counts[NotExecuted], counts[Unsupported], counts[NotImplemented], exceptions)
+	}
+	const omission = "\nAdditional diagnostics omitted. See `report.json`, `conformance.md`, and the worker evidence for full details.\n"
+	omitted := false
+	addDetail := func(line string) {
+		if out.Len()+len(line)+len(omission) > maxSummaryBytes {
+			omitted = true
+			return
+		}
+		out.WriteString(line)
 	}
 	for _, worker := range report.Workers {
 		var initialization, execution, cleanup int64
@@ -60,30 +80,77 @@ func summaryMarkdown(report Report) string {
 			caches = append(caches, cache+" "+status)
 		}
 		sort.Strings(caches)
-		fmt.Fprintf(&out, "\n- Worker `%s`: %s. Setup %d ms (daemon %d ms, editor build %d ms, Wire build %d ms). Case initialization %d ms, execution %d ms, cleanup %d ms. %s %s\n",
+		addDetail(fmt.Sprintf("\n- Worker `%s`: %s. Setup %d ms (daemon %d ms, editor build %d ms, Wire build %d ms). Case initialization %d ms, execution %d ms, cleanup %d ms. %s %s\n",
 			worker.Worker, worker.Status, worker.SetupMS, worker.DaemonMS, worker.EditorBuildMS, worker.WireBuildMS, initialization, execution, cleanup,
-			strings.Join(caches, ", "), markdownCell(worker.Detail))
+			markdownDiagnostic(strings.Join(caches, ", ")), markdownDiagnostic(worker.Detail)))
 		if plan.NeedsNative() {
 			status := string(MissingEvidence)
 			if worker.Native != nil {
 				status = string(worker.Native.Outcome) + " " + worker.Native.Detail
 			}
-			fmt.Fprintf(&out, "  Native suite: %s.\n", markdownCell(status))
+			addDetail(fmt.Sprintf("  Native suite: %s.\n", markdownDiagnostic(status)))
 		}
 		if gradle := worker.GradleDependencies; gradle != nil {
-			fmt.Fprintf(&out, "  Gradle preparation %d ms (modules %s, SDK %s, wrapper %s, online resolution %t).\n",
-				gradle.PreparationMS, markdownCell(gradle.Modules), markdownCell(gradle.SDK), markdownCell(gradle.Wrapper), gradle.Online)
-		}
-	}
-	for _, row := range report.Cells {
-		if row.Cell.Execute && row.Outcome != Passed || row.NativeOutcome != "" && row.NativeOutcome != Passed {
-			fmt.Fprintf(&out, "\n- %s %s%s: %s (%s)\n", row.Worker, row.Case, row.Contract, markdownCell(row.Reason), markdownCell(row.ResultPath))
+			addDetail(fmt.Sprintf("  Gradle preparation %d ms (modules %s, SDK %s, wrapper %s, online resolution %t).\n",
+				gradle.PreparationMS, markdownDiagnostic(gradle.Modules), markdownDiagnostic(gradle.SDK), markdownDiagnostic(gradle.Wrapper), gradle.Online))
 		}
 	}
 	for _, problem := range report.Problems {
-		fmt.Fprintf(&out, "\n- Evidence integrity: %s\n", markdownCell(problem))
+		addDetail(fmt.Sprintf("\n- Evidence integrity: %s\n", markdownDiagnostic(problem)))
+	}
+	for _, row := range report.Cells {
+		if outcome := reportFinding(row); outcome != "" {
+			evidence := ""
+			if row.ResultPath != "" {
+				evidence = " (" + markdownDiagnostic(row.ResultPath) + ")"
+			}
+			addDetail(fmt.Sprintf("\n- %s `%s`: %s. %s%s\n", row.Worker, reportFindingID(row), outcome, markdownDiagnostic(row.Reason), evidence))
+		}
+	}
+	if omitted {
+		out.WriteString(omission)
 	}
 	return out.String()
+}
+
+func reportFinding(row CellReport) Outcome {
+	if row.NativeOutcome != "" && row.NativeOutcome != Passed {
+		return row.NativeOutcome
+	}
+	if row.Execute && row.Outcome != Passed || row.Contract != "" && row.Requirement == Required && row.Outcome == NotImplemented {
+		return row.Outcome
+	}
+	return ""
+}
+
+func reportFindingID(row CellReport) string {
+	if row.Case != "" {
+		return row.Case
+	}
+	return row.Contract
+}
+
+var diagnosticMarkdown = strings.NewReplacer(
+	"&", "&amp;", "<", "&lt;", ">", "&gt;", "\\", "\\\\", "`", "\\`", "[", "\\[", "*", "\\*", "_", "\\_", "|", "\\|",
+)
+
+func markdownDiagnostic(value string) string {
+	return diagnosticMarkdown.Replace(briefDiagnostic(value))
+}
+
+func briefDiagnostic(value string) string {
+	value = strings.Join(strings.FieldsFunc(value, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+	value = strings.ToValidUTF8(value, "�")
+	if len(value) <= maxDetailBytes {
+		return value
+	}
+	end := maxDetailBytes - len("…")
+	for !utf8.RuneStart(value[end]) {
+		end--
+	}
+	return value[:end] + "…"
 }
 
 func coverageMarkdown(report Report) string {

@@ -73,8 +73,7 @@ func runConformanceCommand(ctx context.Context, root string, args []string) erro
 		if args[0] == "native" {
 			nativeEditor = flags.String("editor", "", "editor owning the mandatory native suite")
 		}
-		var strict *bool
-		var incomplete *bool
+		var strict, incomplete, github *bool
 		if args[0] != "report" {
 			worker = flags.String("worker", "", "expected worker ID")
 		} else {
@@ -85,6 +84,7 @@ func runConformanceCommand(ctx context.Context, root string, args []string) erro
 			results = flags.String("results", "", "directory containing evidence")
 			jobPath = flags.String("jobs", "", "GitHub jobs JSON lines for this run attempt")
 			strict = flags.Bool("require-pass", false, "enforce all required results during observation")
+			github = flags.Bool("github", false, "emit GitHub Actions annotations")
 		}
 		if err := parseQualificationFlags(flags, args[1:]); err != nil {
 			return err
@@ -126,7 +126,8 @@ func runConformanceCommand(ctx context.Context, root string, args []string) erro
 		if err != nil {
 			return err
 		}
-		return reportConformance(ctx, root, plan, evidence, destination, *strict || plan.Profile == conformance.Admission, *incomplete, jobs...)
+		options := conformanceReportOptions{strict: *strict || plan.Profile == conformance.Admission, incomplete: *incomplete, github: *github}
+		return reportConformance(ctx, root, plan, evidence, destination, options, jobs...)
 	default:
 		return usageError(fmt.Sprintf("unknown conformance operation %q", args[0]))
 	}
@@ -142,7 +143,11 @@ func parseQualificationFlags(flags *flag.FlagSet, arguments []string) error {
 	return nil
 }
 
-func reportConformance(ctx context.Context, root string, plan conformance.Plan, evidence, output string, strict, incomplete bool, jobs ...conformance.HostedJob) error {
+type conformanceReportOptions struct {
+	strict, incomplete, github bool
+}
+
+func reportConformance(ctx context.Context, root string, plan conformance.Plan, evidence, output string, options conformanceReportOptions, jobs ...conformance.HostedJob) error {
 	if err := validateConformancePlanInputs(ctx, root, plan); err != nil {
 		return err
 	}
@@ -151,14 +156,14 @@ func reportConformance(ctx context.Context, root string, plan conformance.Plan, 
 		return err
 	}
 	defer files.Close()
-	report, err := conformance.Aggregate(plan, files.FS(), conformance.Select(""), strict, jobs...)
+	report, err := conformance.Aggregate(plan, files.FS(), conformance.Select(""), options.strict, jobs...)
 	if err != nil {
 		return err
 	}
-	if incomplete && !plan.NoChanges {
+	if options.incomplete && !plan.NoChanges {
 		report.Qualified = false
 		report.Problems = append(report.Problems, "Worker artifact download was incomplete")
-		if strict || slices.ContainsFunc(plan.Workers, func(w conformance.Worker) bool { return w.Enforced }) {
+		if options.strict || slices.ContainsFunc(plan.Workers, func(w conformance.Worker) bool { return w.Enforced }) {
 			report.GatePassed = false
 		}
 	}
@@ -169,6 +174,9 @@ func reportConformance(ctx context.Context, root string, plan conformance.Plan, 
 		return err
 	}
 	fmt.Println("Conformance report:", filepath.Join(output, "summary.md"))
+	if options.github {
+		conformance.WriteGitHubAnnotations(os.Stdout, report)
+	}
 	if !report.GatePassed {
 		return fmt.Errorf("conformance qualification is unsatisfied")
 	}

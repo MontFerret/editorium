@@ -73,12 +73,27 @@ jobs:
         run: |
           evidence="$GITHUB_WORKSPACE/.dist/conformance"
           mkdir -p "$evidence/results"
-          status=0
-          go -C tools/editorium run . conformance report --plan "$evidence/plan/plan.json" --results "$evidence/results" --incomplete-download="$INCOMPLETE_DOWNLOAD" --expect-scope "$EXPECT_SCOPE" --expect-profile "$PROFILE" --base "$BASE" --jobs "$evidence/report/jobs.jsonl" --out "$evidence/report" --require-pass="$REQUIRE_PASS" || status=$?
-          if [[ -f "$evidence/report/summary.md" ]]; then
-            cat "$evidence/report/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          go -C tools/editorium run . conformance report --plan "$evidence/plan/plan.json" --results "$evidence/results" --incomplete-download="$INCOMPLETE_DOWNLOAD" --expect-scope "$EXPECT_SCOPE" --expect-profile "$PROFILE" --base "$BASE" --jobs "$evidence/report/jobs.jsonl" --out "$evidence/report" --require-pass="$REQUIRE_PASS" --github
+      - name: Publish conformance diagnostics
+        if: always()
+        shell: bash
+        env:
+          SCOPE: ${{ inputs.report-name }}
+          PROFILE: ${{ inputs.profile }}
+        run: |
+          summary="$GITHUB_WORKSPACE/.dist/conformance/report/summary.md"
+          if [[ ! -s "$summary" ]]; then
+            message="Conformance report unavailable for $SCOPE ($PROFILE): summary.md is missing or empty. Check the report generation and preceding setup steps."
+            printf '::error title=Conformance report unavailable::%s\n' "$message"
+            printf '# Editorium conformance\n\n%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
-          exit "$status"
+
+          token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          printf '::stop-commands::%s\n' "$token"
+          cat "$summary"
+          printf '\n::%s::\n' "$token"
+          cat "$summary" >> "$GITHUB_STEP_SUMMARY"
       - name: Retain qualification report
         if: always()
         uses: actions/upload-artifact@v4
