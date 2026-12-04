@@ -108,10 +108,9 @@ endfunction
 
 function! ferret#presentation#clear_tokens(buffer) abort
   if has('textprop') && bufloaded(a:buffer)
-    let types = filter(prop_type_list({'bufnr': a:buffer}), {_, t -> t =~# '^FerretSemantic'})
-    if !empty(types)
-      call prop_remove({'bufnr': a:buffer, 'types': types, 'all': 1})
-    endif
+    for type in filter(prop_type_list({'bufnr': a:buffer}), {_, t -> t =~# '^FerretSemantic'})
+      call prop_remove({'bufnr': a:buffer, 'type': type, 'all': 1})
+    endfor
   endif
 endfunction
 
