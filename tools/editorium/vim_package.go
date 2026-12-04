@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -142,13 +141,19 @@ func readVimArchive(data []byte, expected map[string][]byte) (map[string][]byte,
 	if len(archive.File) != len(expected) {
 		return nil, fmt.Errorf("Vim archive contains %d entries, expected %d", len(archive.File), len(expected))
 	}
-	files := make(map[string][]byte, len(expected))
+	entries := make(map[string]*zip.File, len(archive.File))
 	for _, entry := range archive.File {
-		name := entry.Name
-		short, ok := strings.CutPrefix(name, vimPackageName+"/")
-		want, known := expected[short]
-		if !ok || !known || !entry.Mode().IsRegular() || files[name] != nil || entry.UncompressedSize64 != uint64(len(want)) {
-			return nil, fmt.Errorf("unexpected or duplicate Vim archive entry %q", name)
+		if entries[entry.Name] != nil {
+			return nil, fmt.Errorf("duplicate Vim archive entry %q", entry.Name)
+		}
+		entries[entry.Name] = entry
+	}
+	files := make(map[string][]byte, len(expected))
+	for short, want := range expected {
+		name := vimPackageName + "/" + short
+		entry := entries[name]
+		if entry == nil || !entry.Mode().IsRegular() || entry.UncompressedSize64 != uint64(len(want)) {
+			return nil, fmt.Errorf("missing or invalid Vim archive entry %q", name)
 		}
 		content, err := fs.ReadFile(archive, name)
 		if err != nil || !bytes.Equal(content, want) {

@@ -128,6 +128,32 @@ function! s:Syntax() abort
   call s:Group(17, 'error', '')
   call s:Group(17, 'delay', '')
   call s:Group(17, '_', 'ferretParameter')
+  call setline(1, ['LET msg = ""', 'RETURN msg', "LET msg = ''", 'RETURN msg',
+        \ 'RETURN "a""b"', "RETURN 'a''b'",
+        \ 'RETURN count(@source)', 'COLLECT WITH COUNT INTO n',
+        \ 'QUERY COUNT (payload) IN source',
+        \ 'RETURN FOO() ON ERROR RETRY 3 OR FAIL',
+        \ 'RETURN FOO() ON ERROR RETRY 3 DELAY 1s OR FAIL',
+        \ 'RETURN FOO() ON ERROR RETRY 3 DELAY @pause BACKOFF EXPONENTIAL',
+        \ '  OR FAIL', 'RETURN enabled OR fail',
+        \ 'RETURN [FOO() ON ERROR RETRY 3 DELAY (a || b), enabled OR fail]',
+        \ 'RETURN FOO() ON ERROR RETRY 3 DELAY DURATION(@ms, "ms") OR FAIL'])
+  call s:Group(1, '""', 'ferretString')
+  call s:Group(2, 'RETURN', 'ferretKeyword')
+  call s:Group(3, "''", 'ferretString')
+  call s:Group(4, 'RETURN', 'ferretKeyword')
+  call s:Group(5, '""', 'ferretDoubleQuoteEscape')
+  call s:Group(6, "''", 'ferretSingleQuoteEscape')
+  call s:Group(7, 'count', 'ferretFunction')
+  call s:Group(8, 'COUNT', 'ferretKeyword')
+  call s:Group(9, 'COUNT', 'ferretQueryModifier')
+  call s:Group(10, 'FAIL', 'ferretRecoveryAction')
+  call s:Group(11, 'FAIL', 'ferretRecoveryAction')
+  call s:Group(12, '@pause', 'ferretParameter')
+  call s:Group(13, 'FAIL', 'ferretRecoveryAction')
+  call s:Group(14, 'fail', '')
+  call s:Group(15, 'fail', '')
+  call s:Group(16, 'FAIL', 'ferretRecoveryAction')
   call assert_equal(synIDtrans(hlID('Function')), synIDtrans(hlID('ferretFunction')))
 endfunction
 

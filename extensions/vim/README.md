@@ -60,7 +60,10 @@ The package command writes `.dist/vim/ferret-vim.zip`. The installed check
 loads that ZIP in a fresh package directory and verifies filetype, syntax,
 comment options, and `:help ferret`. The shared case writes the plan, editor
 and bridge logs, results and cleanup receipts under `.dist/conformance/`.
-Hosted workers also retain native JUnit XML and the installed ZIP digest.
+CI builds the standalone ZIP once on Linux. Each hosted worker downloads that
+artifact, runs the installed check, and verifies its recorded SHA-256 against
+the build job's digest. Worker artifacts retain native JUnit XML and the
+installed check's receipt.
 See the [conformance guide](../../docs/architecture/conformance-testing.md#vim-driver).
 
 The plugin runtime lives in `ftdetect/`, `ftplugin/`, `syntax/`, and `doc/`.
