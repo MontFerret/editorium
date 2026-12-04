@@ -226,7 +226,7 @@ function! ferret#runtime#cancel() abort
   endtry
 endfunction
 
-function! ferret#runtime#wipe(buffer) abort
+function! ferret#runtime#close_buffer(buffer) abort
   if !has_key(s:latest, a:buffer)
     return
   endif

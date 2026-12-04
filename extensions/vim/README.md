@@ -121,8 +121,8 @@ sessions and executions. The owner retains the shared workspace and daemon.
 A Vim-managed daemon is private to Vim, as the VS Code and JetBrains execution
 daemons are private to their integration. Vim additionally offers explicit
 attachment as described above. Vim closes its private daemon and workspaces
-at exit or on reload. Wiping a source buffer requests cancellation of that
-buffer’s run. Ordinary editing leaves the daemon idle. [ferretd daemon API](https://github.com/MontFerret/ferretd/blob/v1.0.0-alpha.15/docs/development/daemon.md)
+at exit or on reload. Deleting or wiping a source buffer requests cancellation
+of that buffer’s run. Ordinary editing leaves the daemon idle. [ferretd daemon API](https://github.com/MontFerret/ferretd/blob/v1.0.0-alpha.15/docs/development/daemon.md)
 
 ## Development and verification
 
@@ -154,7 +154,8 @@ private job pipes and delegates daemon negotiation, catalog, workspaces, and
 execution to ferretd’s Go client. ferretd uses upstream Wire clients for
 application runtimes. The bridge manages a private daemon when needed and
 owns each run’s acquisition, cancellation, and cleanup. The message envelope
-can carry later capabilities independently of these runtime commands. Lab’s
+can carry later capabilities independently of these runtime commands. Future
+Vim debugger launch commands should share Run’s explicit save authorization. Lab’s
 CLI test reporters cannot supply catalog identity or authoritative execution
 cancellation, and duplicating Wire in Vimscript would put protocol ownership
 in the editor. The separate Go module is checked against `ferretd.json` during

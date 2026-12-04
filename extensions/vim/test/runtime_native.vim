@@ -159,7 +159,17 @@ function! s:Shutdown() abort
   call assert_false(ferret#rpc#running())
 endfunction
 
+function! s:BufferDeletion() abort
+  call s:Source('deleted buffer.fql', ['WAIT(30s)', 'RETURN true'])
+  let run = ferret#runtime#start(0, {})
+  call FerretVimTestWait(run, {record -> get(record, 'admitted', 0)})
+  bdelete
+  let result = FerretVimTestTerminal(run)
+  call assert_equal('cancelled', result.outcome, string(result))
+endfunction
+
 function! FerretVimRuntimeCases() abort
-  let names = ['Commands', 'SaveAndRun', 'WriteModifiedAgain', 'FailuresAndRecovery', 'CancellationAndReload', 'Configuration', 'Shutdown']
+  let names = ['Commands', 'SaveAndRun', 'WriteModifiedAgain', 'FailuresAndRecovery',
+        \ 'CancellationAndReload', 'Configuration', 'BufferDeletion', 'Shutdown']
   return map(names, {_, name -> [name, function('s:' . name)]})
 endfunction

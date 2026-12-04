@@ -215,7 +215,8 @@ func reportVimNative(reports string, result vimNativeResult, runtimeTests bool) 
 	}{Name: "Vim", Version: result.Version, Tests: len(result.Tests)}
 	expected := map[string]bool{"Recognition": true, "FiletypeOverride": true, "BufferOptions": true, "Syntax": true, "Latin1Syntax": true}
 	if runtimeTests {
-		for _, name := range []string{"Commands", "SaveAndRun", "WriteModifiedAgain", "FailuresAndRecovery", "CancellationAndReload", "Configuration", "Shutdown"} {
+		for _, name := range []string{"Commands", "SaveAndRun", "WriteModifiedAgain", "FailuresAndRecovery",
+			"CancellationAndReload", "Configuration", "BufferDeletion", "Shutdown"} {
 			expected[name] = true
 		}
 	}

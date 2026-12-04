@@ -16,6 +16,6 @@ nnoremap <silent> <Plug>(FerretOutput) <Cmd>FerretOutput<CR>
 
 augroup ferret_runtime
   autocmd!
-  autocmd BufWipeout * if exists('*ferret#runtime#wipe') | call ferret#runtime#wipe(str2nr(expand('<abuf>'))) | endif
+  autocmd BufDelete,BufWipeout * if exists('*ferret#runtime#close_buffer') | call ferret#runtime#close_buffer(str2nr(expand('<abuf>'))) | endif
   autocmd VimLeavePre * if exists('*ferret#runtime#shutdown') | call ferret#runtime#shutdown() | endif
 augroup END
