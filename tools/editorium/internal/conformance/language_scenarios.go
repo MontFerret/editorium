@@ -38,6 +38,7 @@ func checkDiagnostics(got *[]diagnostic, want, obsolete *span) error {
 	if got == nil {
 		return fmt.Errorf("analysis did not return a diagnostic publication")
 	}
+	errors := 0
 	found := false
 	for _, d := range *got {
 		if d.Severity != "error" {
@@ -52,42 +53,48 @@ func checkDiagnostics(got *[]diagnostic, want, obsolete *span) error {
 		if obsolete != nil && *d.Range == *obsolete {
 			return fmt.Errorf("obsolete error at %+v: %s", *obsolete, d.Message)
 		}
+		errors++
 		found = found || *d.Range == *want
 	}
 	if want != nil && !found {
 		return fmt.Errorf("missing error at %+v in %+v", *want, *got)
 	}
+	if errors > 1 {
+		return fmt.Errorf("expected one syntax error at %+v, received %d", *want, errors)
+	}
 	return nil
 }
 
 func diagnosticChanges(s *languageSession) error {
-	invalid := s.open("document.open", "invalid.fql")
-	s.diagnose(invalid, &span{point{0, 7}, point{0, 8}}, nil)
-	d := s.open("document.open", "query.fql")
-	other := s.open("document.open", "nested/query.fql")
-	s.diagnose(d, nil, nil)
-	s.diagnose(other, nil, nil)
-	original := d.Text
-	first := span{point{0, 14}, point{0, 15}}
-	d = s.edit(d, "return [\"🙂\", )]", nil)
-	s.diagnose(d, &first, nil)
-	s.disk(d, original)
-	second := span{point{1, 7}, point{1, 8}}
-	d = s.edit(d, "// changed\nreturn )", &span{point{0, 0}, point{0, 16}})
-	s.diagnose(d, &second, &first)
-	s.diagnose(other, nil, nil)
-	d = s.edit(d, "42", &second)
-	s.diagnose(d, nil, nil)
-	s.require(d.Dirty, "corrected buffer was saved unexpectedly")
-	s.disk(d, original)
-	d = s.document("document.save", d, nil)
-	s.disk(d, d.Text)
-	s.document("document.close", d, nil)
-	reopened := s.open("document.open", "query.fql")
-	s.require(reopened.Text == "// changed\nreturn 42" && reopened.Handle != d.Handle, "wrong reopened buffer %+v", reopened)
-	s.diagnose(reopened, nil, nil)
-	untouched := s.document("document.read", other, nil)
-	s.require(untouched.Text == other.Text && !untouched.Dirty, "unrelated document changed")
+	checks := newDiagnosticReplay(s.editor)
+	var saved string
+	for _, step := range diagnosticSteps {
+		previous := checks.documents[step.file]
+		var doc observation
+		switch step.method {
+		case "document.open":
+			doc = s.open(step.method, step.file)
+			if step.file == "query.fql" && previous.Handle == "" {
+				saved = doc.Text
+			}
+		case "document.edit":
+			doc = s.edit(previous, step.edit, step.selection)
+		default:
+			doc = s.document(step.method, previous, nil)
+		}
+		if s.err != nil {
+			return s.err
+		}
+		if err := checks.observe(step.method, doc); err != nil {
+			return err
+		}
+		if step.method == "diagnostics" && doc.Dirty {
+			s.disk(doc, saved)
+		}
+		if step.method == "document.save" {
+			s.disk(doc, doc.Text)
+		}
+	}
 	return s.err
 }
 

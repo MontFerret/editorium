@@ -2,6 +2,7 @@ package org.ferretlang.jetbrains.conformance
 
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import com.intellij.codeHighlighting.TextEditorHighlightingPassRegistrar
 import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -33,6 +34,8 @@ class NativeDriverTest : HeavyPlatformTestCase() {
             val content = Path.of(System.getenv("EDITORIUM_WORKSPACE"), "language")
             val root = requireNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(content))
             PsiTestUtil.addContentRoot(module, root)
+            // A heavy fixture opens its first file before the workbench normally registers LSP markup.
+            TextEditorHighlightingPassRegistrar.getInstance(project)
         }
         val runtime = domain == "runtime"
         val documents = if (domain in setOf("language", "execution", "runtime")) NativeLanguageDriver(project) else null

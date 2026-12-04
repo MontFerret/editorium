@@ -10,6 +10,11 @@ import (
 	"strings"
 )
 
+type languageReplay interface {
+	observe(string, observation) error
+	complete() error
+}
+
 // The shared attempt lists the common logs in EvidenceFiles and identifies named Wire
 // traces through Runtime.Applications or Debugger.Fixtures.Applications.
 func validatePassingEvidence(files fs.FS, scenario Case, r result) error {
@@ -66,9 +71,12 @@ func validateLaunchEvidence(files fs.FS, scenario Case, r result) error {
 	var shutdown bool
 	observed := make(map[string]bool)
 	documents := make(map[string]observation)
-	var completion *completionReplay
-	if scenario.ID == "language.completion" {
-		completion = &completionReplay{}
+	var replay languageReplay
+	switch scenario.ID {
+	case "language.completion":
+		replay = &completionReplay{}
+	case "language.diagnostics":
+		replay = newDiagnosticReplay(r.Editor)
 	}
 	scanner := bufio.NewScanner(log)
 	// Incoming frames can occupy one MiB, plus the human-readable trace prefix.
@@ -113,7 +121,7 @@ func validateLaunchEvidence(files fs.FS, scenario Case, r result) error {
 			return fmt.Errorf("failed bridge call %s: %s", method, msg.Error)
 		}
 		if scenario.language != nil && method != "shutdown" {
-			if err := validateLanguageReply(method, msg.Result, documents, completion); err != nil {
+			if err := validateLanguageReply(method, msg.Result, documents, replay); err != nil {
 				return fmt.Errorf("%s: %w", method, err)
 			}
 		}
@@ -141,8 +149,10 @@ func validateLaunchEvidence(files fs.FS, scenario Case, r result) error {
 			}
 			sessions = append(sessions, response.launch)
 		case "shutdown":
-			if completion != nil && completion.next != len(completionSamples) {
-				return fmt.Errorf("completion trace finished %d of %d samples", completion.next, len(completionSamples))
+			if replay != nil {
+				if err := replay.complete(); err != nil {
+					return err
+				}
 			}
 			shutdown = true
 		}
@@ -263,7 +273,7 @@ func checkApplicationTrace(files fs.FS, name, endpoint string) error {
 	return fmt.Errorf("%s lacks Wire readiness at %s", name, endpoint)
 }
 
-func validateLanguageReply(method string, data json.RawMessage, documents map[string]observation, completion *completionReplay) error {
+func validateLanguageReply(method string, data json.RawMessage, documents map[string]observation, replay languageReplay) error {
 	if strings.HasPrefix(method, "server.") {
 		var server struct {
 			PID     *int
@@ -325,8 +335,8 @@ func validateLanguageReply(method string, data json.RawMessage, documents map[st
 			return fmt.Errorf("missing semantic categories")
 		}
 	}
-	if completion != nil {
-		return completion.observe(method, document)
+	if replay != nil {
+		return replay.observe(method, document)
 	}
 	return nil
 }

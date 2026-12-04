@@ -465,7 +465,7 @@ The Go catalog selects fixtures and mandatory driver operations per case. Langua
 
 **Observation.** VS Code uses language providers, the actual suggestion widget, Problems diagnostics, the semantic-token legend, the format command, and the extension’s restart command. JetBrains opens files in a project content root and uses its native lookup, Quick Documentation, Go to Declaration, highlighting passes, Reformat Code and project LSP manager. A qualified lookup can display `math::abs` while inserting only `abs` after the existing namespace. Shared assertions use the displayed candidate. The original native tests continue to cover editor-specific presentation, TextMate scopes, installed activation, format-on-save, restart serialization and binary resolution. The native hover, definition and invalid-document assertions overlap the new development-host cases and are candidates for later consolidation.
 
-**Synchronization.** VS Code passively observes versioned publications from the owned child and waits for matching visible diagnostics. JetBrains pairs its native notification and highlight pass with the native client's own versioned traffic log, including the synchronized URI and text. Both retain early observations and bound the wait. Empty analysis, expired input, and deadline failures are distinct. Incremental gestures edit the live buffer. The pinned daemon advertises full-document transport synchronization. The lifecycle case observes the identified server process before disruption, the editor’s failure notification or state, recovery of the unsaved symbol, and independent process exit during normal host teardown. [VS Code driver](../../extensions/vscode/src/conformance/language-driver.ts) · [JetBrains driver](../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeLanguageDriver.kt)
+**Synchronization.** VS Code passively observes versioned publications from the owned child and waits for matching visible diagnostics. JetBrains pairs its native notification and the client’s versioned traffic log with the warning and error markers installed in the document markup. The language fixture registers the IDE’s highlighting passes before opening the first document. Diagnostics reads observe the native refresh and check severity, message, UTF-16 span and multiplicity. Both retain early observations and bound the wait. Empty analysis, expired input, and deadline failures are distinct. Incremental gestures edit the live buffer. The pinned daemon advertises full-document transport synchronization. The lifecycle case observes the identified server process before disruption, the editor’s failure notification or state, recovery of the unsaved symbol, and independent process exit during normal host teardown. [VS Code driver](../../extensions/vscode/src/conformance/language-driver.ts) · [JetBrains driver](../../extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/conformance/NativeLanguageDriver.kt)
 
 ### December 1, 2026 qualification
 
@@ -835,8 +835,8 @@ Check the candidate SHA, job conclusions, platform matrix, native evidence,
 cleanup and package checks. A changed candidate starts a new pair.
 
 For targeted Linux verification select **JetBrains validation** with profile
-`language-cleanup`. It exercises `language.file-recognition` and
-`language.lifecycle` in independent development hosts and retains both
+`language-cleanup`. It exercises `language.diagnostics`, `language.file-recognition` and
+`language.lifecycle` in independent development hosts and retains all three
 attempts. Locally run `make test jetbrains SUITE=conformance CASE=language.file-recognition`.
 The project-closing listener asks the native LSP manager to stop Ferret clients
 while the project's analyzer is available. The lifecycle case independently
@@ -852,6 +852,9 @@ dependency. Installed VSIX receipts and JetBrains signing and tag verification
 remain part of publication. Marketplace recovery uses the verified original
 release assets. A full fresh workflow attempt collects new qualification
 evidence after an interrupted qualification.
+
+See the [enforcement admission record](conformance-admission.md) for the
+stabilization evidence, required checks and rollback procedure.
 
 
 ### Hosted observation record
