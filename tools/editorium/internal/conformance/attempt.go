@@ -312,7 +312,7 @@ func Run(ctx context.Context, target Target, scenario Case) (evidence string, er
 		}
 		r.Executions = s.evidence
 	case scenario.language != nil:
-		language = languageSession{ctx: bridgeContext, bridge: b, workspace: workspace, fixtureRoot: fixtureRoot, phase: &phase}
+		language = languageSession{ctx: bridgeContext, bridge: b, editor: target.Editor, workspace: workspace, fixtureRoot: fixtureRoot, phase: &phase}
 		err = scenario.language(&language)
 	default:
 		err = breakpointInspection(bridgeContext, b, host, workspace, config, &phase, nil)

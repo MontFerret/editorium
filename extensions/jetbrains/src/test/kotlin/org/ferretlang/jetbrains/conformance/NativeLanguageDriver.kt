@@ -2,7 +2,6 @@ package org.ferretlang.jetbrains.conformance
 
 import com.google.gson.JsonObject
 import com.intellij.codeInsight.daemon.impl.HighlightInfo
-import com.intellij.lang.annotation.HighlightSeverity
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.editor.Document
@@ -212,19 +211,7 @@ internal class NativeLanguageDriver(
         val contents = d.text
         val receipt = CompletableFuture.supplyAsync { trace.await(uri, version, contents) }
         PlatformTestUtil.waitWithEventsDispatching("Versioned diagnostic publication", receipt::isDone, 12)
-        val report = receipt.get()
-        val visible =
-            highlights(editor).filter { it.severity >= HighlightSeverity.WARNING }.map {
-                mapOf(
-                    "severity" to it.severity.name.lowercase(),
-                    "message" to it.description,
-                    "range" to mapOf("start" to position(d, it.startOffset), "end" to position(d, it.endOffset)),
-                )
-            }
-        val published = report.getAsJsonArray("diagnostics").map { it.asJsonObject }.filter { it["severity"].asInt in 1..2 }
-        check(
-            published.size == visible.size,
-        ) { "Published diagnostics $published differ from the editor highlights $visible" }
+        val visible = observeDiagnosticHighlights(project, d, receipt.get())
         return mapOf("diagnostics" to visible, "analysisVersion" to version)
     }
 
@@ -268,14 +255,6 @@ internal class NativeLanguageDriver(
         val start = d.getLineStartOffset(line)
         require(col in 0..(d.getLineEndOffset(line) - start))
         return start + col
-    }
-
-    private fun position(
-        d: Document,
-        offset: Int,
-    ): Map<String, Int> {
-        val line = d.getLineNumber(offset)
-        return mapOf("line" to line, "column" to offset - d.getLineStartOffset(line))
     }
 
     private fun snapshot(

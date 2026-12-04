@@ -50,11 +50,11 @@ jobs:
       - uses: ./.github/actions/gradle-dependencies
       - uses: ./.github/actions/go-dependencies
       - uses: ./.github/actions/ferretd-cache
-      - name: Exercise recognition and project disposal
+      - name: Exercise diagnostics, recognition and project disposal
         shell: bash
         run: |
           status=0
-          for scenario in language.file-recognition language.lifecycle; do
+          for scenario in language.diagnostics language.file-recognition language.lifecycle; do
             xvfb-run -a make test jetbrains SUITE=conformance CASE="$scenario" || status=1
           done
           exit "$status"

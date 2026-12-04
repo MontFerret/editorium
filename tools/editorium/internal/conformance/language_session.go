@@ -25,6 +25,7 @@ type observation struct {
 	Path, URI, Handle, Revision, Language, Text, Hover, Failure string
 	Dirty                                                       bool
 	Diagnostics                                                 *[]diagnostic
+	AnalysisVersion                                             *int `json:"analysisVersion,omitempty"`
 	Candidates                                                  *[]string
 	Target                                                      *struct {
 		Path     string
@@ -39,6 +40,7 @@ type languageSession struct {
 	ctx                    context.Context
 	bridge                 *bridge
 	workspace, fixtureRoot string
+	editor                 string
 	phase                  *string
 	err                    error
 }

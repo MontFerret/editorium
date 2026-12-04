@@ -41,3 +41,10 @@ func (r *completionReplay) observe(method string, doc observation) error {
 	r.edited = false
 	return nil
 }
+
+func (r *completionReplay) complete() error {
+	if r.next != len(completionSamples) {
+		return fmt.Errorf("completion trace finished %d of %d samples", r.next, len(completionSamples))
+	}
+	return nil
+}
