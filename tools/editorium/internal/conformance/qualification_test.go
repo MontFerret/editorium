@@ -124,6 +124,21 @@ func TestQualificationEvidenceOutcomes(t *testing.T) {
 			if report.GatePassed != test.gate || report.Cells[0].Outcome != test.outcome {
 				t.Fatalf("gate %t, outcome %s, problems %v", report.GatePassed, report.Cells[0].Outcome, report.Problems)
 			}
+			summary := summaryMarkdown(report)
+			if !strings.Contains(summary, fmt.Sprintf("Gate passed: **%t**", test.gate)) {
+				t.Fatalf("summary has wrong verdict:\n%s", summary)
+			}
+			var annotations strings.Builder
+			WriteGitHubAnnotations(&annotations, report)
+			if test.gate && annotations.Len() != 0 || !test.gate && !strings.Contains(annotations.String(), "::error title=Conformance qualification::") {
+				t.Fatalf("unexpected annotations: %q", annotations.String())
+			}
+			if test.outcome != Passed && !strings.Contains(summary, fmt.Sprintf("`%s`: %s.", caseID, test.outcome)) {
+				t.Fatalf("missing scenario diagnostics:\n%s", summary)
+			}
+			if len(report.Problems) != 0 && !strings.Contains(summary, "Evidence integrity:") {
+				t.Fatalf("missing integrity diagnostics:\n%s", summary)
+			}
 		})
 	}
 }

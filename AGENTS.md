@@ -18,6 +18,9 @@ in its integration. Shared tooling owns repository orchestration.
 - Add or update a shared scenario for each new common capability or regression
   whenever the behavior is reliably observable. Cover editor-specific behavior
   in the native suite.
+- Make CI failures actionable without downloading artifacts. Publish diagnostics
+  in the workflow log and use job summaries and annotations to surface the
+  relevant findings. Retain artifacts for detailed evidence and replay.
 - Review the complete change using [REVIEW.md](REVIEW.md).
 
 Use integration manifests, Gradle settings, and CI for supported versions and

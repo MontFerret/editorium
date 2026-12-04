@@ -790,8 +790,16 @@ change to shared cases, fixtures, tooling, schema inputs, daemon pin, or policy
 selects both editors. A change owned by one editor selects that editor. All
 selected hosts run independently with fail-fast disabled.
 
-Download `conformance-report-<scope>-<attempt>` for `report.json`,
-`summary.md`, `coverage.md`, `conformance.md`, and `jobs.jsonl`. Each hosted
+CI failures must be actionable without downloading artifacts. Open the report
+job log for the qualification verdict, outcome totals by editor and platform,
+scenario diagnostics, and missing or invalid evidence. The workflow run Summary
+shows the same consolidated Markdown on pass and failure. Annotations highlight
+a limited number of specific findings. If the publication step reports a
+missing summary, check the preceding generation and setup logs for the cause.
+The report and its diagnostics are published before artifact upload.
+
+For detailed inspection or replay, download `conformance-report-<scope>-<attempt>`
+for `report.json`, `summary.md`, `coverage.md`, `conformance.md`, and `jobs.jsonl`. Each hosted
 worker requires exactly one completed, successful Actions job from the planned
 run and attempt. Missing job evidence prevents qualification. The coverage matrix describes
 registered observations and complementary tests. The conformance matrix records
@@ -801,6 +809,11 @@ Worker records include setup, daemon and
 fixture build timings, and available cache hits. For a blocked or missing cell,
 check the worker status and setup steps first, then the attempt's failure phase
 and logs. Use a full workflow rerun for a fresh qualification attempt.
+
+To download artifacts, sign in to GitHub with repository read access and use the
+run's Artifacts section, or run `gh run download <run-id> -n <artifact-name>`
+with authenticated GitHub CLI access. Use the artifact name for the relevant
+attempt. Artifacts are available until their configured expiration.
 
 Reproduce a specific case with `make test vscode SUITE=conformance CASE=debugger.frames-and-inspection`
 or replace `vscode` with `jetbrains`. To verify hosted evidence, check out

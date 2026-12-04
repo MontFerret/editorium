@@ -50,7 +50,8 @@ func runLocalConformance(ctx context.Context, root string, editors []string, pla
 			err = errors.Join(err, runConformanceNative(ctx, root, plan, worker.ID, directory, nativeEnv))
 		}
 	}
-	return errors.Join(err, reportConformance(context.WithoutCancel(ctx), root, plan, results, filepath.Join(directory, "report"), true, false))
+	options := conformanceReportOptions{strict: true}
+	return errors.Join(err, reportConformance(context.WithoutCancel(ctx), root, plan, results, filepath.Join(directory, "report"), options))
 }
 
 func enforcedConformanceEditors(editors []string) []string {
