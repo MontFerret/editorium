@@ -81,14 +81,15 @@ jobs:
           Invoke-WebRequest "https://github.com/vim/vim-win32-installer/releases/download/v$version/gvim_${version}_x64.zip" -OutFile $archive
           if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:VIM_ZIP_SHA256) { throw 'Vim archive checksum mismatch' }
           Expand-Archive $archive $destination
-          $vim = @(Get-ChildItem $destination -Filter vim.exe -Recurse -File)
-          if ($vim.Count -ne 1) { throw 'Expected exactly one console vim.exe' }
-          "EDITORIUM_VIM=$($vim[0].FullName)" >> $env:GITHUB_ENV
+          $vim = Join-Path $destination 'vim/vim92/vim.exe'
+          if (!(Test-Path -LiteralPath $vim -PathType Leaf)) { throw 'Console vim.exe is missing from the upstream archive' }
+          "EDITORIUM_VIM=$vim" >> $env:GITHUB_ENV
       - name: Download Vim conformance manifest
         uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ needs.plan.outputs.artifact }}
           path: .dist/conformance/plan
+          merge-multiple: true
       - name: Run shared recognition
         env:
           EDITORIUM_CACHE_GO: ${{ steps.go.outputs.hit }}

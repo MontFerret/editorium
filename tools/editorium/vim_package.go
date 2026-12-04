@@ -116,7 +116,8 @@ func zipVimFiles(files map[string][]byte) ([]byte, error) {
 	var data bytes.Buffer
 	archive := zip.NewWriter(&data)
 	for _, name := range names {
-		header := &zip.FileHeader{Name: vimPackageName + "/" + name, Method: zip.Deflate}
+		// The runtime is small. Storing files also keeps the ZIP independent of compressor versions.
+		header := &zip.FileHeader{Name: vimPackageName + "/" + name, Method: zip.Store}
 		header.SetMode(0o644)
 		header.Modified = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
 		entry, err := archive.CreateHeader(header)
