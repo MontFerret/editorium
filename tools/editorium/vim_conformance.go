@@ -9,12 +9,16 @@ import (
 
 func vimConformancePolicy() conformance.Policy {
 	policy := conformance.Policy{
-		Default: conformance.Inapplicable, DefaultReason: "The Vim foundation provides static language support",
+		Default: conformance.Inapplicable, DefaultReason: "Vim provides static language support and program execution",
 		Requirements: map[string]conformance.Requirement{"language.file-recognition": conformance.Required},
+		RunOnly:      true,
 	}
 	for _, behavior := range conformance.Behaviors() {
-		if !strings.HasPrefix(behavior.ID, "language.") {
+		switch {
+		case strings.HasPrefix(behavior.ID, "debugger."):
 			policy.Requirements[behavior.ID] = conformance.Planned
+		case strings.HasPrefix(behavior.ID, "runtime."), strings.HasPrefix(behavior.ID, "execution."):
+			policy.Requirements[behavior.ID] = conformance.Required
 		}
 	}
 	return policy
@@ -31,11 +35,13 @@ func vimHostedProfile(platform string) (profile, version string) {
 	}
 }
 
-func vimConformanceHost(ctx context.Context, root, temporary string, _ ferretdTarget, _ acquiredFerretd) (conformance.Host, error) {
+func vimConformanceHost(ctx context.Context, root, temporary string, _ ferretdTarget, daemon acquiredFerretd) (conformance.Host, error) {
 	if _, err := probeVim(ctx, root, temporary, true); err != nil {
 		return conformance.Host{}, err
 	}
 	// The shared runner owns the driver's process tree and graceful shutdown.
-	command, err := vimCommand(context.Background(), root, temporary, "driver", "EDITORIUM_VIM_RUNTIME="+vimRoot(root))
-	return conformance.Host{Command: command}, err
+	command, err := vimCommand(context.Background(), root, temporary, "driver",
+		"EDITORIUM_VIM_RUNTIME="+vimRoot(root), "EDITORIUM_VIM_BUILT="+vimDevelopmentBridge(root),
+		"EDITORIUM_VIM_CATALOG_PROXY="+vimCatalogProxy(root), "EDITORIUM_VIM_PROXY_DAEMON="+daemon.BinaryPath)
+	return conformance.Host{Command: command, Daemon: daemon.BinaryPath}, err
 }

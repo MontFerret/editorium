@@ -24,7 +24,7 @@ func executionCases() []Case {
 		return Case{ID: "execution." + id, contracts: []string{"execution." + contract}, files: files,
 			operations: append(ops, extra...), execution: run, wire: wire}
 	}
-	return []Case{
+	cases := []Case{
 		makeCase("local", "local", false, []string{localSource}, executionLocal, "document.edit"),
 		makeCase("wire", "wire", true, []string{wireSource}, executionWire),
 		makeCase("bindings", "bindings", true, []string{"bindings.fql", "wire-bindings.fql"}, executionBindings),
@@ -38,6 +38,12 @@ func executionCases() []Case {
 			"open", "discover", "select", "breakpoint", "launch", "locals", "stop", "execution.stop").observing("execution.isolation", 0),
 		makeCase("isolation.run-run", "isolation", true, []string{blockSource, "sibling.fql"}, executionIsolationRuns, "execution.stop").observing("execution.isolation", 1),
 	}
+	for i := range cases {
+		if cases[i].ID == "execution.isolation.run-debug" {
+			cases[i].runCoverage = runAndDebugCoverage
+		}
+	}
+	return cases
 }
 
 func executionLocal(s *executionSession) error {

@@ -46,6 +46,7 @@ type Policy struct {
 	Reasons       map[string]string
 	Requirements  map[string]Requirement
 	Exceptions    []Exception
+	RunOnly       bool
 }
 
 const inventory = "docs/architecture/conformance-testing.md"
@@ -60,7 +61,7 @@ func Behaviors() []Behavior {
 		behavior := Behavior{ID: id, Aspects: strings.Split(aspects, "; ")}
 		switch id {
 		case "runtime.retry":
-			behavior.Gap = "No deterministic recoverable discovery fault against the live pinned daemon"
+			behavior.Gap = "The production editor path has no qualified recoverable discovery fault against the live pinned daemon"
 			behavior.NativeEvidence = map[string]string{
 				"vscode":    "extensions/vscode/src/test/runtime-coordinator.test.ts (live-generation retry)",
 				"jetbrains": "extensions/jetbrains/src/test/kotlin/org/ferretlang/jetbrains/daemon/FerretdRuntimeDiscoveryTest.kt (same-daemon retry)",
@@ -117,7 +118,7 @@ execution.cancel|startup cancellation; active cancellation
 execution.isolation|Run and Debug isolation; sibling Run isolation
 runtime.configure|first-use configuration and pending transition
 runtime.discover|native catalog and unresolved selection
-runtime.select-default|local and hosted defaults for Run and Debug
+runtime.select-default|local and hosted defaults for Run; local and hosted defaults for Debug
 runtime.select-named|exact names under a different default
 runtime.config-change|path change with active work; same-path edit with active work; same-path edit with idle daemon
 runtime.reload|adoption after release; malformed replacement and repair
@@ -237,7 +238,11 @@ func ValidatePolicy(cases []Case, policy Policy) error {
 		if policy.Requirement(behavior.ID) != Required || behavior.Gap != "" {
 			continue
 		}
-		for _, aspect := range behavior.Aspects {
+		for i, aspect := range behavior.Aspects {
+			if policy.RunOnly && (behavior.ID == "execution.isolation" && i == 0 ||
+				behavior.ID == "runtime.select-default" && i == 1) {
+				continue
+			}
 			if !covered[behavior.ID][aspect] {
 				return fmt.Errorf("required contract %s lacks shared coverage for %s", behavior.ID, aspect)
 			}
@@ -264,6 +269,9 @@ func validRequirement(requirement Requirement) bool {
 // A scenario is executable only when every one of its prerequisite contracts is
 // applicable. ValidatePolicy checks required aspects across runnable scenarios.
 func scenarioRequirement(scenario Case, policy Policy) Requirement {
+	if scenarioInapplicableReason(scenario, policy) != "" {
+		return Inapplicable
+	}
 	requirement := Optional
 	var unavailable Requirement
 	for _, contract := range scenario.contracts {
@@ -282,6 +290,17 @@ func scenarioRequirement(scenario Case, policy Policy) Requirement {
 		return requirement
 	}
 	return unavailable
+}
+
+func scenarioInapplicableReason(scenario Case, policy Policy) string {
+	switch {
+	case scenario.runCoverage == runAndDebugCoverage && policy.RunOnly:
+		return "scenario requires debugger support"
+	case scenario.runCoverage == runOnlyCoverage && !policy.RunOnly:
+		return "this scenario exercises the Run-only adapter"
+	default:
+		return ""
+	}
 }
 
 func (c Case) NeedsWire() bool { return c.wire || c.runtime != nil }

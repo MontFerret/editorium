@@ -184,9 +184,10 @@ Command support is not identical across integrations:
 * `prepare`, `build`, `test`, `lint`, `clean`, `package`, `package-check`, and
   protobuf client generation/checking support both VS Code and JetBrains.
 * `install`, `test-installed`, and target-matrix generation currently
-  support VS Code. Vim supports `test-installed` against its universal ZIP.
-* Vim uses explicit `test`, `lint`, `clean`, `package`, `package-check`, and
-  `test-installed` commands. Unscoped commands continue to select the two
+  support VS Code. Vim supports `test-installed` against its portable and runtime ZIPs.
+* Vim uses explicit `prepare`, `test`, `lint`, `clean`, `package`,
+  `package-check`, and `test-installed` commands. `make prepare vim` stages
+  the development bridge and pinned daemon for the current host. Unscoped commands continue to select the two
   production integrations.
 * `make ci-matrix vscode` and the Go tool's `release-ci` commands are internal CI
   entrypoints. They must remain implementations behind Make/workflows, not a

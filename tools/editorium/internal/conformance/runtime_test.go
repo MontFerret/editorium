@@ -37,8 +37,9 @@ func TestRuntimeCaseSelection(t *testing.T) {
 			t.Errorf("transition %q reports contracts %v", c.ID, c.contracts)
 		}
 	}
-	if len(ids) != len(want)+len(wantTransitions)-1 || !slices.Equal(transitions, wantTransitions) || Matches("runtime.retry") {
-		t.Fatalf("unexpected selection %v; retry requires a real discovery fault", ids)
+	if len(ids) != len(want)+len(wantTransitions)+len(Select("runtime.run-only")) ||
+		!slices.Equal(transitions, wantTransitions) || !Matches("runtime.retry") {
+		t.Fatalf("unexpected selection %v", ids)
 	}
 }
 

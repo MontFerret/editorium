@@ -5,6 +5,7 @@ const proxyError = /:\s+(?:408|429|5\d\d) [^\r\n]*$|i\/o timeout|TLS handshake t
 
 const modules = ['tools/editorium'];
 if (process.env.PREFETCH_WIRE_FIXTURE === 'true') modules.push('fixtures/wire-host');
+if (process.env.PREFETCH_VIM_BRIDGE === 'true') modules.push('extensions/vim/bridge');
 
 for (const module of modules) {
   for (let attempt = 1; ; attempt++) {

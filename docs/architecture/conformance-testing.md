@@ -64,26 +64,28 @@ Each Go run writes an expected `plan.json` under `.dist/conformance/<run>/`. Att
 
 ### Vim driver
 
-The runner launches classic Vim in silent Ex mode with a temporary workspace,
-an isolated configuration, and the actual plugin on `runtimepath`. The
-test-only Vimscript driver uses Vim's `+channel` feature to speak the existing
-loopback protocol. It observes buffer filetypes and identities through Vim's
-normal open, create, close, and reopen operations. The live assertion and
-report replay check the same ordered observations. The shared runner owns
-process teardown and temporary files.
+The shared runner drives classic Vim in silent Ex mode with an isolated
+configuration. Its native adapter reads actual buffer revisions and run
+observations from the Vim integration. The Go runner orchestrates the
+scenarios, starts the pinned daemon and Wire fixtures, and checks outcomes
+and release receipts. The installed sweep opens the actual downloaded static
+and runtime ZIPs in isolated native package directories and records their
+digests, the candidate, and local Run and Wire cancellation checks.
 
-The catalog requires `language.file-recognition` for Vim. Native Vim tests
-exercise lexical highlight groups and buffer options. The shared highlighting
-contract covers semantic tokens from a language server. The experimental policy
-marks server-backed language features as unsupported and runtime, execution,
-and debugging as planned. Vim has no accepted shared coverage gaps.
+Vim requires file recognition, runtime catalog and configuration behavior,
+and execution through both native and Wire runtimes. Run-only scenarios
+exercise the Run parts of mixed Run and Debug contracts. The catalog retry
+case drives a one-time transport failure through a Vim-only test proxy that
+forwards to the same live pinned daemon. The packaged bridge excludes that
+fixture. LSP language features and debugger behavior remain outside Vim’s
+qualification. Vim has no accepted shared coverage gaps.
 
-Vim workers retain candidate and protocol provenance with empty daemon fields
-in their attempt and native records. The planner skips daemon acquisition for
-these workers and rejects a daemon-dependent scenario in their plan. The CI
-report reuses the shared evidence validator with a Vim-scoped plan. The
-production admission matrix continues to use the same six workers. See the
-[Vim guide](../../extensions/vim/README.md) for installation and local checks.
+The profile remains experimental. Its dedicated PR report includes the
+Linux amd64, macOS arm64, and Windows amd64 workers. Focused static
+recognition can run without a daemon. The full suite binds native and shared
+results to the pinned daemon artifact and preserves editor, bridge, Wire,
+and cleanup evidence. Production admission and release retain their
+existing editor scope. [Vim guide](../../extensions/vim/README.md)
 
 ## Existing test environments
 

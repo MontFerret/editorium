@@ -37,10 +37,10 @@ func runtimeCases() []Case {
 			observing("runtime.config-change", aspect).
 			observing("runtime.reload", 0)
 	}
-	return []Case{
+	cases := []Case{
 		makeCase("runtime.configure", runtimeConfigure, pair, []string{identity}, run),
 		makeCase("runtime.discover", runtimeDiscover, pair, nil, []string{"select", "runtime.reload"}),
-		makeCase("runtime.select-default", runtimeDefault, one, []string{identity, inspect}, debug),
+		makeCase("runtime.select-default", runtimeDefault, one, []string{identity, inspect}, debug).observing("runtime.select-default", 0, 1),
 		makeCase("runtime.select-named", runtimeNamed, pair, []string{identity, inspect}, debug),
 		transition("runtime.config-change", changePath, true),
 		transition("runtime.config-change.contents", debugFirst, true),
@@ -51,6 +51,57 @@ func runtimeCases() []Case {
 		makeCase("runtime.unavailable", runtimeUnavailable, one, []string{identity, inspect}, debug),
 		makeCase("runtime.reconnect", runtimeReconnect, pair, []string{held, recovered}, append(run, "runtime.reload")),
 	}
+	for i := range cases {
+		combined := &cases[i]
+		switch combined.ID {
+		case "runtime.config-change.contents", "runtime.config-change.contents.idle.debug-first":
+			combined.runCoverage = runAndDebugCoverage
+		case "runtime.select-default", "runtime.select-named", "runtime.config-change",
+			"runtime.config-change.contents.run-first", "runtime.config-change.contents.idle.run-first", "runtime.unavailable":
+			combined.runCoverage = runAndDebugCoverage
+			runOnly := *combined
+			runOnly.ID = "runtime.run-only." + combined.ID[len("runtime."):]
+			runOnly.runCoverage = runOnlyCoverage
+			runOnly.operations = append([]string{"configure", "discover", "runtime.processes", "shutdown", "runtime.reload"}, run...)
+			test := combined.runtime
+			runOnly.runtime = func(s *runtimeSession) error {
+				s.runOnly = true
+				return test(s)
+			}
+			if combined.ID == "runtime.select-default" {
+				runOnly.observations = nil
+				runOnly = runOnly.observing("runtime.select-default", 0)
+			}
+			cases = append(cases, runOnly)
+		}
+	}
+	retry := makeCase("runtime.retry", runtimeRetry, one, nil, []string{"select", "runtime.reload"})
+	retry.runCoverage = runOnlyCoverage
+	cases = append(cases, retry)
+	return cases
+}
+
+func runtimeRetry(s *runtimeSession) error {
+	app := s.application("A")
+	if s.err != nil {
+		return s.err
+	}
+	initial, pending := s.configPath("initial"), s.configPath("replacement")
+	endpoints := map[string]string{wireRuntime: app.endpoint}
+	s.writeConfig(initial, localRuntime, endpoints)
+	s.apply(initial)
+	s.catalog(localRuntime, wireRuntime)
+	previous := s.liveProcess("serve", initial)
+	s.writeConfig(pending, wireRuntime, endpoints)
+	s.apply(pending)
+	action := s.reload("failed")
+	s.require(action.Catalog.Default == "" && diagnosticMatches(action.Diagnostic, "one-time catalog transport failure"),
+		"discovery failure did not preserve the transport error: %+v", action)
+	replacement := s.replacement(previous, pending)
+	s.catalog(wireRuntime, wireRuntime)
+	s.preserved(replacement)
+	s.selectRuntime(wireRuntime)
+	return s.err
 }
 
 func runtimeConfigure(s *runtimeSession) error {
@@ -175,8 +226,10 @@ func runtimeTransition(s *runtimeSession, change runtimeChange, active bool) err
 	debug := -1
 	if active {
 		record, runCursor, wireCursor = s.heldRun(a, token)
-		debug = s.pause(wireRuntime, a)
-		s.locals(debug, "A")
+		if !s.runOnly {
+			debug = s.pause(wireRuntime, a)
+			s.locals(debug, "A")
+		}
 		if change == changePath {
 			blocked := s.reload("blocked")
 			s.require(blocked.Catalog.Default == wireRuntime, "busy Reload changed the ready catalog: %+v", blocked)
@@ -200,25 +253,27 @@ func runtimeTransition(s *runtimeSession, change runtimeChange, active bool) err
 	}
 	pendingView := s.discover()
 	s.require(pendingView.Default == "" && diagnosticMatches(pendingView.Diagnostic, "reload runtimes"), "expected pending configuration, got %+v", pendingView)
-	if change == runFirst {
+	if change == runFirst && !s.runOnly {
 		s.rejectedDebug("Reject pending runtime file", debug, "reload runtimes")
-	} else {
+	} else if change != runFirst {
 		s.rejectedRun("identity", "reload runtimes")
 	}
 	if active {
 		s.reload("blocked")
 		s.preserved(daemon)
-		if s.err == nil {
+		if !s.runOnly && s.err == nil {
 			child := s.liveProcess("dap", initial)
 			s.require(child.PID == s.runtime.Debug[debug].Launch.PID, "active adapter replaced: %+v", child)
+			s.locals(debug, "A")
 		}
-		s.locals(debug, "A")
 		if s.err == nil {
 			s.err = a.control("release", "block:"+token)
 		}
 		s.successfulRun(record, runCursor, wireRuntime, fmt.Sprintf("%q", token), a)
 		s.release(a, wireCursor, record.WireBinding)
-		s.stopDebug(debug, a)
+		if !s.runOnly {
+			s.stopDebug(debug, a)
+		}
 	}
 	s.preserved(daemon)
 	s.reload("ready")

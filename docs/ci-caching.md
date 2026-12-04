@@ -15,7 +15,7 @@ offline before running the workload.
 | Inputs | Cache identity | Writer |
 | --- | --- | --- |
 | npm content-addressed downloads | OS, architecture, Node major, npm lockfile | VS Code test or target package job on each platform |
-| Go module proxy downloads and checksum data | OS, architecture, module manifests and sums, and tooling-only or tooling-plus-fixture scope | JetBrains test or VS Code package job |
+| Go module proxy downloads and checksum data | OS, architecture, module manifests and sums, and selected tooling, fixture, and Vim bridge modules | JetBrains test or VS Code package job for existing scopes. Each Vim platform test job writes its bridge-specific key. |
 | Gradle wrapper ZIP | Distribution URL and pinned SHA-256, shared across platforms | Dependency warmer |
 | Gradle module artifacts and resolution metadata | Schema, OS, architecture, Gradle version, and dependency fingerprint | Dependency warmer |
 | Primary IntelliJ SDK installer | Schema, OS, architecture, and product version and build | Dependency warmer, subject to budget |

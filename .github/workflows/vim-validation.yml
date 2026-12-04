@@ -14,14 +14,14 @@ jobs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       matrix: ${{ steps.plan.outputs.matrix-vim }}
       package-id: ${{ steps.upload-package.outputs.artifact-id }}
-      package-sha256: ${{ steps.package.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: ./.github/actions/go-dependencies
         with:
-          prefetch-fixture: 'false'
+          prefetch-vim: 'true'
+      - uses: ./.github/actions/ferretd-cache
       - name: Test Go tooling
         run: go -C tools/editorium test -count=1 ./...
       - name: Plan Vim validation
@@ -34,19 +34,23 @@ jobs:
           path: .dist/conformance/plan.json
           include-hidden-files: true
           if-no-files-found: error
-      - name: Build standalone Vim plugin
-        id: package
+      - name: Build static and runtime Vim packages
         shell: bash
         run: |
           make package vim
-          digest=$(sha256sum .dist/vim/ferret-vim.zip)
-          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
-      - name: Upload standalone Vim plugin
+          for target in linux-x64 darwin-arm64 win32-x64; do
+            make package vim TARGET="$target"
+          done
+          cd .dist/vim
+          sha256sum ferret-vim.zip ferret-vim-{linux-x64,darwin-arm64,win32-x64}.zip > checksums.txt
+      - name: Upload Vim packages and checksums
         id: upload-package
         uses: actions/upload-artifact@v4
         with:
           name: ferret-vim-${{ github.run_attempt }}
-          path: .dist/vim/ferret-vim.zip
+          path: |
+            .dist/vim/ferret-vim*.zip
+            .dist/vim/checksums.txt
           include-hidden-files: true
           if-no-files-found: error
 
@@ -68,7 +72,10 @@ jobs:
         id: go
         uses: ./.github/actions/go-dependencies
         with:
-          prefetch-fixture: 'false'
+          prefetch-vim: 'true'
+          write: 'true'
+      - uses: ./.github/actions/ferretd-cache
+        id: daemon
       - name: Build minimum Vim on Linux
         if: runner.os == 'Linux'
         shell: bash
@@ -109,16 +116,17 @@ jobs:
           artifact-ids: ${{ needs.plan.outputs.artifact }}
           path: .dist/conformance/plan
           merge-multiple: true
-      - name: Run shared recognition
+      - name: Run shared Vim conformance
         env:
           EDITORIUM_CACHE_GO: ${{ steps.go.outputs.hit }}
+          EDITORIUM_CACHE_FERRETD: ${{ steps.daemon.outputs.hit }}
         shell: bash
         run: go -C tools/editorium run . conformance run --plan "$GITHUB_WORKSPACE/.dist/conformance/plan/plan.json" --worker "$WORKER" --out "$GITHUB_WORKSPACE/.dist/conformance/$WORKER"
       - name: Run native Vim tests
         if: '!cancelled()'
         shell: bash
         run: go -C tools/editorium run . conformance native --editor vim --plan "$GITHUB_WORKSPACE/.dist/conformance/plan/plan.json" --worker "$WORKER" --out "$GITHUB_WORKSPACE/.dist/conformance/$WORKER"
-      - name: Download standalone Vim plugin
+      - name: Download Vim packages
         if: '!cancelled()'
         uses: actions/download-artifact@v4
         with:
@@ -127,14 +135,36 @@ jobs:
           merge-multiple: true
       - name: Verify packaged and installed Vim plugin
         if: '!cancelled()'
-        env:
-          PACKAGE_SHA256: ${{ needs.plan.outputs.package-sha256 }}
         shell: bash
         run: |
-          export EDITORIUM_VIM_REPORTS="$GITHUB_WORKSPACE/.dist/conformance/$WORKER/package"
-          go -C tools/editorium run . package-check vim
-          go -C tools/editorium run . test-installed vim
-          jq -e --arg expected "$PACKAGE_SHA256" '.SHA256 == $expected' "$EDITORIUM_VIM_REPORTS/installed.json"
+          case "$WORKER" in
+            vim-linux-amd64) runtime_target=linux-x64 ;;
+            vim-darwin-arm64) runtime_target=darwin-arm64 ;;
+            vim-windows-amd64) runtime_target=win32-x64 ;;
+            *) echo "::error::Unknown Vim runtime worker $WORKER"; exit 1 ;;
+          esac
+          (cd .dist/vim && sha256sum -c checksums.txt)
+          plan="$GITHUB_WORKSPACE/.dist/conformance/plan/plan.json"
+          digest=$(jq -er --arg worker "$WORKER" '.Workers[] | select(.ID == $worker) | .DaemonDigest' "$plan")
+          for flavor in static runtime; do
+            export EDITORIUM_VIM_REPORTS="$GITHUB_WORKSPACE/.dist/conformance/$WORKER/package/$flavor"
+            target=""
+            name=ferret-vim.zip
+            if [[ "$flavor" == runtime ]]; then
+              target="$runtime_target"
+              name="ferret-vim-$target.zip"
+            fi
+            expected=$(awk -v name="$name" '$2 == name { print $1 }' .dist/vim/checksums.txt)
+            make package-check vim TARGET="$target"
+            make test-installed vim TARGET="$target"
+            jq -e --arg expected "$expected" --arg revision "$GITHUB_SHA" --arg target "$target" --arg daemon "$digest" '
+              .SHA256 == $expected and .Package.Revision == $revision and .Package.Target == $target
+              and (.Checks | index("static")) != null
+              and (if $target == "" then .Package.DaemonDigest == "" else
+                .Package.DaemonDigest == $daemon and ((.Checks | sort) == ["cleanup", "local-run", "static", "wire-cancel"]) end)
+            ' "$EDITORIUM_VIM_REPORTS/installed.json"
+            printf -- '- Vim %s ZIP %s verified on %s\n' "$flavor" "$expected" "$WORKER" >> "$GITHUB_STEP_SUMMARY"
+          done
       - name: Upload Vim worker evidence
         if: always()
         uses: actions/upload-artifact@v4

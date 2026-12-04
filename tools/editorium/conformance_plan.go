@@ -68,7 +68,7 @@ func buildConformancePlan(ctx context.Context, root string, editors []string, pl
 		}
 		policies[editor] = adapter.Policy()
 		for _, platform := range platforms {
-			worker, err := plannedConformanceWorker(root, adapter, platform, local)
+			worker, err := plannedConformanceWorker(root, adapter, platform, local, plan.Selection)
 			if err != nil {
 				return plan, err
 			}
@@ -87,7 +87,7 @@ func buildConformancePlan(ctx context.Context, root string, editors []string, pl
 	return conformance.GeneratePlan(plan, policies, conformance.Select(""))
 }
 
-func plannedConformanceWorker(root string, adapter conformanceIntegration, host vscodeTarget, local bool) (conformance.Worker, error) {
+func plannedConformanceWorker(root string, adapter conformanceIntegration, host vscodeTarget, local bool, selection string) (conformance.Worker, error) {
 	platform := host.Platform + "/" + host.Architecture
 	profile, version, err := adapter.Profile(root)
 	if err != nil {
@@ -102,7 +102,7 @@ func plannedConformanceWorker(root string, adapter conformanceIntegration, host 
 		Platform: platform, Runner: host.Runner, NativeSuites: adapter.NativeSuites,
 		JobName: adapter.JobLabel + " (" + host.Runner + ")", Enforced: adapter.Enforced, Experimental: adapter.Experimental,
 	}
-	if !adapter.Daemonless {
+	if adapter.Daemonless == nil || !adapter.Daemonless(selection) {
 		target, err := detectHostFerretdTarget(host.Platform, host.Architecture)
 		if err != nil {
 			return worker, err
@@ -319,7 +319,7 @@ func validateConformancePlanInputs(ctx context.Context, root string, plan confor
 		}
 		policies[editor] = adapter.Policy()
 		for _, host := range hosts {
-			expected, err := plannedConformanceWorker(root, adapter, host, local)
+			expected, err := plannedConformanceWorker(root, adapter, host, local, plan.Selection)
 			if err != nil {
 				return err
 			}

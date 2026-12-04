@@ -101,6 +101,7 @@ func GeneratePlan(plan Plan, policies map[string]Policy, cases []Case) (Plan, er
 			switch requirement {
 			case Inapplicable, EditorSpecific:
 				cell.Outcome = Unsupported
+				cell.Reason = scenarioInapplicableReason(scenario, policy)
 				for _, contract := range scenario.contracts {
 					if status := policy.Requirement(contract); status == Inapplicable || status == EditorSpecific {
 						cell.Reason = contract + ": " + policy.unsupportedReason(contract)

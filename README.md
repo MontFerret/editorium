@@ -16,9 +16,9 @@ common observable behavior across integrations.
 
 Prebuilt distributions are also available from [GitHub Releases](https://github.com/MontFerret/editorium/releases).
 
-The experimental **Vim** integration adds `.fql` detection, Ferret v2 syntax
-highlighting, and comment settings. See the [Vim guide](extensions/vim/README.md)
-for compatible builds, installation from a checkout, and the standalone ZIP.
+The experimental **Vim** integration provides Ferret editing, asynchronous
+execution, runtime selection, and cancellation. The
+[Vim guide](extensions/vim/README.md) covers the static and runtime ZIPs.
 
 ## Features
 
@@ -41,8 +41,8 @@ flowchart TD
     D <-->|Wire| W["Application-hosted runtime"]
 ```
 
-VS Code and JetBrains manage their own daemon processes. Vim's static language
-support runs inside Vim.
+Vim’s optional Go bridge connects to a private or independently managed
+execution daemon. Static Vim editing runs inside Vim.
 [ferretd](https://github.com/MontFerret/ferretd) provides the language and
 runtime interfaces; Editorium adapts them to native editor APIs. Shared
 conformance tests exercise those native boundaries rather than bypassing them.

@@ -7,6 +7,9 @@ inputs:
   prefetch-fixture:
     description: Whether this job builds the Wire fixture
     default: 'true'
+  prefetch-vim:
+    description: Whether this job builds the Vim runtime bridge
+    default: 'false'
 outputs:
   hit:
     description: Whether the exact dependency cache was restored
@@ -26,7 +29,7 @@ runs:
     - id: cache
       uses: ./.github/actions/dependency-cache
       with:
-        key: editorium-go-modules-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.prefetch-fixture == 'true' && 'full' || 'tooling' }}-${{ hashFiles('tools/editorium/go.mod', 'tools/editorium/go.sum') }}-${{ inputs.prefetch-fixture == 'true' && hashFiles('fixtures/wire-host/go.mod', 'fixtures/wire-host/go.sum') || 'no-fixture' }}
+        key: editorium-go-modules-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.prefetch-fixture == 'true' && 'full' || 'tooling' }}-${{ hashFiles('tools/editorium/go.mod', 'tools/editorium/go.sum') }}-${{ inputs.prefetch-fixture == 'true' && hashFiles('fixtures/wire-host/go.mod', 'fixtures/wire-host/go.sum') || 'no-fixture' }}${{ inputs.prefetch-vim == 'true' && format('-vim-{0}', hashFiles('extensions/vim/bridge/go.mod', 'extensions/vim/bridge/go.sum')) || '' }}
         path: ${{ steps.module-cache.outputs.path }}
 
     - name: Prefetch Go modules
@@ -34,6 +37,7 @@ runs:
       env:
         GOWORK: 'off'
         PREFETCH_WIRE_FIXTURE: ${{ inputs.prefetch-fixture }}
+        PREFETCH_VIM_BRIDGE: ${{ inputs.prefetch-vim }}
       run: node "$GITHUB_ACTION_PATH/prefetch.mjs"
 
 

@@ -10,28 +10,41 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/MontFerret/editorium/tools/editorium/internal/conformance"
 )
 
 const vimPackageName = "ferret-vim"
 
-var vimRuntimeFiles = []string{"doc/ferret.txt", "ftdetect/ferret.vim", "ftplugin/ferret.vim", "syntax/ferret.vim"}
+var vimRuntimeFiles = []string{
+	"autoload/ferret/rpc.vim", "autoload/ferret/runtime.vim", "doc/ferret.txt", "ftdetect/ferret.vim",
+	"ftplugin/ferret.vim", "plugin/ferret.vim", "syntax/ferret.vim",
+}
 
 func runVimDistribution(ctx context.Context, root, operation string) error {
-	if os.Getenv("TARGET") != "" {
-		return fmt.Errorf("Vim uses one portable package (omit TARGET)")
+	var target ferretdTarget
+	name := vimPackageName
+	if id := os.Getenv("TARGET"); id != "" {
+		if !slices.Contains(vimRuntimeTargets, id) {
+			return fmt.Errorf("unsupported Vim runtime package target %q (use %s)", id, strings.Join(vimRuntimeTargets, ", "))
+		}
+		target, _ = resolveFerretdTarget(id)
+		name += "-" + id
 	}
-	archive := filepath.Join(vimDist(root), vimPackageName+".zip")
+	archive := filepath.Join(vimDist(root), name+".zip")
 	switch operation {
 	case "package", "package-check", "test-installed":
 	default:
 		return fmt.Errorf("extension vim does not implement %s", operation)
 	}
-	return verifyVimDistribution(ctx, root, archive, operation)
+	return verifyVimDistribution(ctx, root, archive, operation, target)
 }
 
-func verifyVimDistribution(ctx context.Context, root, archive, operation string) (err error) {
+func verifyVimDistribution(ctx context.Context, root, archive, operation string, target ferretdTarget) (err error) {
 	directory, err := os.MkdirTemp("", "editorium-vim-package-")
 	if err != nil {
 		return err
@@ -43,6 +56,16 @@ func verifyVimDistribution(ctx context.Context, root, archive, operation string)
 	}
 	files, err := vimPackageFiles(ctx, root, directory)
 	if err != nil {
+		return err
+	}
+	var metadata vimPackageMetadata
+	if target.ID != "" {
+		metadata, err = vimRuntimePackageFiles(ctx, root, directory, files, target)
+		if err != nil {
+			return err
+		}
+	}
+	if err := addVimMetadata(ctx, root, files, &metadata); err != nil {
 		return err
 	}
 	if operation == "package" {
@@ -69,7 +92,10 @@ func verifyVimDistribution(ctx context.Context, root, archive, operation string)
 		fmt.Printf("Vim archive checked: %s (SHA-256 %s)\n", archive, digest)
 		return nil
 	}
-	return testInstalledVim(ctx, root, directory, zipped, version, digest)
+	if target.ID != "" && (runtime.GOOS != target.GoOS || runtime.GOARCH != target.GoArch) {
+		return fmt.Errorf("installed Vim runtime test requires %s/%s", target.GoOS, target.GoArch)
+	}
+	return testInstalledVim(ctx, root, directory, zipped, version, digest, metadata)
 }
 
 func vimPackageFiles(ctx context.Context, root, directory string) (map[string][]byte, error) {
@@ -115,9 +141,12 @@ func zipVimFiles(files map[string][]byte) ([]byte, error) {
 	var data bytes.Buffer
 	archive := zip.NewWriter(&data)
 	for _, name := range names {
-		// The runtime is small. Storing files also keeps the ZIP independent of compressor versions.
-		header := &zip.FileHeader{Name: vimPackageName + "/" + name, Method: zip.Store}
-		header.SetMode(0o644)
+		method := uint16(zip.Store)
+		if strings.HasPrefix(name, "bin/") {
+			method = zip.Deflate
+		}
+		header := &zip.FileHeader{Name: vimPackageName + "/" + name, Method: method}
+		header.SetMode(vimPackageMode(name))
 		header.Modified = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
 		entry, err := archive.CreateHeader(header)
 		if err != nil {
@@ -131,6 +160,13 @@ func zipVimFiles(files map[string][]byte) ([]byte, error) {
 		return nil, err
 	}
 	return data.Bytes(), nil
+}
+
+func vimPackageMode(name string) fs.FileMode {
+	if strings.HasPrefix(name, "bin/") && !strings.HasSuffix(name, ".exe") {
+		return 0o755
+	}
+	return 0o644
 }
 
 func readVimArchive(data []byte, expected map[string][]byte) (map[string][]byte, error) {
@@ -152,7 +188,7 @@ func readVimArchive(data []byte, expected map[string][]byte) (map[string][]byte,
 	for short, want := range expected {
 		name := vimPackageName + "/" + short
 		entry := entries[name]
-		if entry == nil || !entry.Mode().IsRegular() || entry.UncompressedSize64 != uint64(len(want)) {
+		if entry == nil || entry.Mode() != vimPackageMode(short) || entry.UncompressedSize64 != uint64(len(want)) {
 			return nil, fmt.Errorf("missing or invalid Vim archive entry %q", name)
 		}
 		content, err := fs.ReadFile(archive, name)
@@ -164,30 +200,68 @@ func readVimArchive(data []byte, expected map[string][]byte) (map[string][]byte,
 	return files, nil
 }
 
-func testInstalledVim(ctx context.Context, root, directory string, files map[string][]byte, version int, digest string) error {
+func testInstalledVim(ctx context.Context, root, directory string, files map[string][]byte, version int, digest string, metadata vimPackageMetadata) error {
 	pack := filepath.Join(directory, "installed packages")
 	for name, data := range files {
 		path := filepath.Join(pack, "pack", "ferret", "start", filepath.FromSlash(name))
-		if err := writeFileAtomic(path, data, 0o600); err != nil {
+		if err := writeFileAtomic(path, data, vimPackageMode(strings.TrimPrefix(name, vimPackageName+"/"))); err != nil {
 			return err
 		}
 	}
 	output := filepath.Join(directory, "installed.json")
-	log, err := runVimScript(ctx, root, directory, "installed", "EDITORIUM_VIM_PACKPATH="+pack, "EDITORIUM_VIM_OUTPUT="+output)
+	var log []byte
+	run := func(endpoint, marker string) error {
+		var runErr error
+		log, runErr = runVimScript(ctx, root, directory, "installed", "EDITORIUM_VIM_PACKPATH="+pack,
+			"EDITORIUM_VIM_OUTPUT="+output, "EDITORIUM_VIM_INSTALLED_TARGET="+metadata.Target,
+			"EDITORIUM_VIM_WIRE_ENDPOINT="+endpoint, "EDITORIUM_VIM_WIRE_MARKER="+marker)
+		return runErr
+	}
+	var err error
+	if metadata.Target == "" {
+		err = run("", "")
+	} else {
+		target, resolveErr := resolveFerretdTarget(metadata.Target)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		daemon := filepath.Join(pack, "pack", "ferret", "start", vimPackageName, "bin", target.BinaryName)
+		binary, buildErr := conformance.BuildWireFixture(ctx, root, directory, daemon)
+		if buildErr != nil {
+			return buildErr
+		}
+		smoke, cancel := context.WithTimeout(ctx, 40*time.Second)
+		err = conformance.WireCancellationSmoke(smoke, binary, directory, "installed", run)
+		cancel()
+	}
 	result := struct {
 		Version int
 		Errors  []string
+		Checks  []string
 		SHA256  string
-	}{SHA256: digest}
+		Package vimPackageMetadata
+	}{SHA256: digest, Package: metadata}
 	if readErr := readVimJSON(output, &result); readErr != nil {
 		err = errors.Join(err, readErr)
 	}
 	if result.Version != version || len(result.Errors) != 0 {
 		err = errors.Join(err, fmt.Errorf("Vim installed smoke: version %d, expected %d, assertions %v", result.Version, version, result.Errors))
 	}
+	if !slices.Contains(result.Checks, "static") || metadata.Target != "" &&
+		(!slices.Contains(result.Checks, "local-run") || !slices.Contains(result.Checks, "wire-cancel") ||
+			!slices.Contains(result.Checks, "cleanup")) {
+		err = errors.Join(err, fmt.Errorf("installed Vim checks incomplete: %v", result.Checks))
+	}
 	if reports := os.Getenv("EDITORIUM_VIM_REPORTS"); reports != "" {
 		err = errors.Join(err, writeFileAtomic(filepath.Join(reports, "installed.log"), log, 0o600))
 		err = errors.Join(err, writeQualificationJSON(filepath.Join(reports, "installed.json"), result))
+		if metadata.Target != "" {
+			wireLog, readErr := os.ReadFile(filepath.Join(directory, "wire-installed.log"))
+			err = errors.Join(err, readErr)
+			if readErr == nil {
+				err = errors.Join(err, writeFileAtomic(filepath.Join(reports, "wire-installed.log"), wireLog, 0o600))
+			}
+		}
 	}
 	if err == nil {
 		fmt.Printf("Vim %d: installed archive smoke passed (SHA-256 %s)\n", version, digest)
