@@ -86,6 +86,7 @@ func TestExternalDaemonOwnershipInVim(t *testing.T) {
 		if err != nil || linked.ID == workspace.ID {
 			t.Fatalf("expected a distinct external registration: %+v, %v", linked, err)
 		}
+		t.Logf("registered alias %q, physical root %q", linked.Root, workspace.Root)
 		runExternalVim(t, ctx, alias, runtimePath, bridge, endpoint, token, "registered")
 		if err := owner.conn.Workspaces().Close(ctx, linked.ID); err != nil {
 			t.Fatal(err)

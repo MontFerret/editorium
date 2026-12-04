@@ -21,6 +21,7 @@ type runInput struct {
 	Snapshot         string
 	CWD              string
 	Workspace        string
+	WorkspaceSetting string
 	Runtime          string
 	WorkingDirectory string
 	Bindings         map[string]any
@@ -180,6 +181,11 @@ func workspaceSource(path string, input runInput) (root, rel string, err error) 
 	}
 	// ferretd identifies registrations by their absolute lexical root.
 	if input.Config.Endpoint != "" {
+		// Vim's :p expands Windows 8.3 components. Use that spelling for
+		// matching the buffer path, but preserve an explicit registration.
+		if filepath.IsAbs(input.WorkspaceSetting) {
+			return filepath.Clean(input.WorkspaceSetting), rel, nil
+		}
 		return lexicalRoot, rel, nil
 	}
 	return root, rel, nil

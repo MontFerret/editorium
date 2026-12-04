@@ -121,8 +121,9 @@ function! ferret#runtime#start(save, overrides) abort
   let options = s:Options()
   let bridge = s:Bridge(options)
   let config = s:Config(options)
+  let workspace = s:String(options, 'workspace_root')
   let params = {'config': config, 'path': path, 'cwd': getcwd(),
-        \ 'workspace': s:Path(s:String(options, 'workspace_root')), 'bindings': bindings,
+        \ 'workspace': s:Path(workspace), 'workspaceSetting': workspace, 'bindings': bindings,
         \ 'runtime': get(settings, 'runtime', s:Selection(options)),
         \ 'workingDirectory': s:String(settings, 'working_directory')}
   let id = ferret#rpc#next()

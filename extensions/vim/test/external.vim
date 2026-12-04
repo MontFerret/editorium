@@ -5,7 +5,8 @@ let g:ferret = {'bridge_path': $EDITORIUM_VIM_BUILT, 'daemon_endpoint': $EDITORI
 edit vim.fql
 let run = ferret#runtime#start(0, {})
 if $EDITORIUM_VIM_EXTERNAL_MODE ==# 'registered'
-  call FerretVimTestWait(run, {record -> get(record, 'admitted', 0)})
+  let record = FerretVimTestWait(run, {record -> get(record, 'admitted', 0) || !empty(record.terminal)})
+  call assert_true(record.admitted, string(record.terminal))
   FerretCancel
   let result = FerretVimTestTerminal(run)
   call assert_equal('cancelled', result.outcome, string(result))
