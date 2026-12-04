@@ -41,8 +41,9 @@ flowchart TD
     D <-->|Wire| W["Application-hosted runtime"]
 ```
 
-Vim’s optional Go bridge connects to a private or independently managed
-execution daemon. Static Vim editing runs inside Vim.
+Vim runs a private `ferretd lsp` job for language intelligence. Its optional
+Go bridge connects to a private or independently managed execution daemon.
+Static Vim editing runs inside Vim.
 [ferretd](https://github.com/MontFerret/ferretd) provides the language and
 runtime interfaces; Editorium adapts them to native editor APIs. Shared
 conformance tests exercise those native boundaries rather than bypassing them.

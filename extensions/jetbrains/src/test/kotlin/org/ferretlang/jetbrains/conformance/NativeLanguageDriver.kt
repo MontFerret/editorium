@@ -43,6 +43,8 @@ internal class NativeLanguageDriver(
             "completion",
             "completion.accept",
             "hover",
+            "signature",
+            "symbols",
             "definition",
             "highlighting",
             "format",

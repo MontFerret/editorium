@@ -9,15 +9,15 @@ import (
 
 func vimConformancePolicy() conformance.Policy {
 	policy := conformance.Policy{
-		Default: conformance.Inapplicable, DefaultReason: "Vim provides static language support and program execution",
-		Requirements: map[string]conformance.Requirement{"language.file-recognition": conformance.Required},
+		Default: conformance.Inapplicable, DefaultReason: "Vim provides Ferret language support and program execution",
+		Requirements: make(map[string]conformance.Requirement),
 		RunOnly:      true,
 	}
 	for _, behavior := range conformance.Behaviors() {
 		switch {
 		case strings.HasPrefix(behavior.ID, "debugger."):
 			policy.Requirements[behavior.ID] = conformance.Planned
-		case strings.HasPrefix(behavior.ID, "runtime."), strings.HasPrefix(behavior.ID, "execution."):
+		case strings.HasPrefix(behavior.ID, "language."), strings.HasPrefix(behavior.ID, "runtime."), strings.HasPrefix(behavior.ID, "execution."):
 			policy.Requirements[behavior.ID] = conformance.Required
 		}
 	}

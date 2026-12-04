@@ -13,9 +13,49 @@ Extract its ferret-vim directory under pack/ferret/start in your Vim user
 directory. See |packages| and |'packpath'|. A checkout can also be added to
 'runtimepath'. Generate its help tags with |:helptags|.
 
-Vim 9.x supports static editing. A runtime build also needs +job, +channel
-and +timers. Runtime ZIPs include a Ferret bridge and ferretd. Vim starts
-these on the first Run or catalog request.
+Vim 9.x supports static editing. Analysis and execution also need +job,
++channel, and +timers. Semantic highlighting uses +textprop and the current
+color scheme. Runtime ZIPs include the Ferret bridge and ferretd. The bridge
+starts on the first Run or catalog request. Eligible local files start a
+separately owned ferretd language job.
+
+LANGUAGE FEATURES                                         *ferret-language*
+
+Analysis follows unsaved edits to existing local Ferret files. Save new
+files once to start analysis. In Insert mode, use |i_CTRL-X_CTRL-O| to request
+Ferret completion. Ferret sets 'omnifunc' when it is free.
+
+                                                     *:FerretDiagnostics*
+:FerretDiagnostics  Open the current file’s location list. Use |:lnext|,
+                    |:lprevious|, and |:lclose|. Signs and the location
+                    list refresh automatically.
+                                                           *:FerretInfo*
+:FerretInfo         Show available documentation and function information
+                    for the symbol under the cursor.
+                                                      *:FerretSignature*
+:FerretSignature    Show the available signatures for the current call.
+                    Put the cursor inside the argument list.
+                                                     *:FerretDefinition*
+:FerretDefinition   Jump to the declaration at the cursor. Use |CTRL-O|
+                    to return.
+                                                        *:FerretSymbols*
+:FerretSymbols      Browse declarations in this file. Use Enter to jump
+                    to a symbol or Escape to dismiss the outline.
+                                                         *:FerretFormat*
+:FerretFormat       Format the current buffer using ferretd and the effective
+                    'shiftwidth'. One undo restores the pre-format text.
+                    The file on disk stays untouched.
+                                                *:FerretLanguageRestart*
+:FerretLanguageRestart
+                    Restart analysis and reopen the current buffers with
+                    their unsaved text. A language connection error is
+                    reported in |:messages|.
+
+Like VS Code and JetBrains, Vim uses the standalone Ferret compiler and
+standard-library catalog for analysis. Run uses the selected runtime.
+Application-specific metadata and runtime-aware analysis are upstream work.
+See the runtime-aware analysis investigation in Editorium’s architecture
+documentation for the current behavior and upstream issues.
 
 COMMANDS                                                 *ferret-commands*
 
@@ -63,6 +103,11 @@ Set a g:ferret Dictionary in your vimrc. Omitted entries use the defaults.
                      directory if it contains the source or its parent.
     daemon_endpoint  Explicit local endpoint for an external daemon.
     daemon_token_env Environment variable with the TCP bearer token.
+    language_enabled Enable analysis. Defaults to true.
+    language_server_path
+                     Local ferretd executable for analysis. Defaults to
+                     the bundled executable. Run |:FerretLanguageRestart|
+                     after changing either language option.
 
 Set b:ferret_run.parameters to a Dictionary of JSON-shaped bind values
 and b:ferret_run.working_directory to the optional runtime directory.
@@ -79,7 +124,8 @@ lifecycle with their owner. A separate installed daemon requires API 1.4+
 within major 1.
 
 For troubleshooting, check |:messages| and |:FerretOutput|. Check |:version|
-for job and channel support and |:scriptnames| for plugin loading. If the
+for job, channel, timer, and text-property support and |:scriptnames| for
+plugin loading. Use |:setlocal| omnifunc? to see the completion provider. If the
 runtime configuration changed, use |:FerretReload| after current runs
 settle. A successful catalog can include offline Wire applications.
 

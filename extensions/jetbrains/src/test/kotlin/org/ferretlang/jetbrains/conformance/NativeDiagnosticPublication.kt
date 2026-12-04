@@ -24,7 +24,7 @@ internal class NativeDiagnosticPublication {
         previousServer = currentLog()
     }
 
-    private fun currentLog(): Path? {
+    fun currentLog(): Path? {
         if (!Files.isDirectory(directory)) return null
         return Files.list(directory).use { paths ->
             paths

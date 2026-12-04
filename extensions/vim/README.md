@@ -1,13 +1,15 @@
 # Ferret for Vim
 
-Editorium’s experimental Vim integration recognizes and highlights `.fql` files,
-sets comment leaders, and runs saved Ferret programs on native or
-application-hosted Wire runtimes.
+Editorium’s experimental Vim integration provides Ferret syntax, live
+diagnostics, completion, documentation, navigation, and formatting for
+`.fql` files. It runs saved programs on native or application-hosted Wire
+runtimes.
 
 ## Install
 
 Use classic Vim 9.x. Static editing requires Vim with syntax and Vimscript.
-Execution also requires `+job`, `+channel`, and `+timers`. Hosted validation covers
+Analysis and execution use `+job`, `+channel`, and `+timers`. Semantic
+highlighting also uses `+textprop`. Hosted validation covers
 Linux amd64 at Vim 9.0.0000, macOS arm64 with system Vim, and Windows amd64
 at Vim 9.2.1470. The classic Vim packages have no Neovim qualification.
 
@@ -32,14 +34,44 @@ directory into ~/.vim/pack/ferret/start/ on Unix or
 $HOME/vimfiles/pack/ferret/start/ on Windows. Install one flavor at a time.
 Runtime ZIPs include the bridge, pinned ferretd, their checksums, version
 metadata, and license notices. Preserve file permissions when extracting a
-Unix ZIP. Installation and routine editing start no runtime processes.
+Unix ZIP. Opening an eligible file starts a private language job when ferretd
+is available. The execution bridge starts on the first Run or catalog request.
 
 For a checkout, prepend extensions/vim to 'runtimepath' before enabling
 filetypes and syntax. With vim-plug, use the repository’s extensions/vim
 subdirectory as its runtime root. Generate help tags with `:helptags` pointing
 at extensions/vim/doc. For checkout-based execution, run
-make prepare vim and configure the absolute development bridge and daemon
-paths it prints.
+`make prepare vim` and configure the absolute development bridge and daemon
+paths it prints. Use the daemon path for `language_server_path` to enable
+analysis from a checkout.
+
+## Edit with language intelligence
+
+Analysis follows unsaved changes to existing local Ferret files. Save a new
+buffer once to start analysis. Each open file has its own diagnostic results.
+
+| Action | Vim interaction |
+| --- | --- |
+| Inspect diagnostics | `:FerretDiagnostics` opens the current file’s location list. Use `:lnext`, `:lprevious`, and `:lclose`. Signs and the list refresh as the buffer changes. |
+| Complete code | In Insert mode press `CTRL-X CTRL-O`. Use Vim’s completion keys to select and accept a candidate. Ferret uses the buffer’s omnifunction only when that option is free. |
+| Inspect a symbol | Put the cursor on its name and run `:FerretInfo` for the information supplied by ferretd, including available function documentation and deprecation notices. |
+| Inspect a call | Put the cursor inside the argument list and run `:FerretSignature`. |
+| Go to a definition | Run `:FerretDefinition` on a use. Use `CTRL-O` to return. |
+| Browse declarations | Run `:FerretSymbols`. Select a symbol and press Enter to jump to it, or Escape to dismiss the outline. |
+| Format the buffer | Run `:FerretFormat`. It formats the current text in one undo step, leaves the file on disk untouched, and uses the effective `shiftwidth`. |
+| Restart the language job | Run `:FerretLanguageRestart`. Vim reconnects and reopens the current Ferret buffers with their unsaved text. |
+
+Semantic highlights use the current color scheme through Ferret highlight
+groups linked to standard Vim groups. Vim's static syntax remains available
+while analysis starts or if the language job is unavailable. Formatting runs
+only when explicitly invoked.
+
+As in VS Code and JetBrains, analysis uses ferretd’s standalone standard-library
+catalog and compiler. Run uses the selected execution runtime. Custom runtime
+metadata and runtime-aware analysis are tracked upstream. [Runtime-aware
+analysis investigation][investigation] · [Ferret descriptors][descriptors] ·
+[Ferret discovery][discovery] · [UAPI][uapi] · [Wire][wire] ·
+[Editorium adoption][editorium-adoption]
 
 ## Run and inspect output
 
@@ -89,6 +121,8 @@ failure rather than choosing another runtime.
 | `workspace_root` | Compilation workspace. By default Vim uses its effective working directory if it contains the source, or the source parent. |
 | `daemon_endpoint` | Explicit independently managed ferretd endpoint. |
 | `daemon_token_env` | Environment variable containing the bearer token for an explicit loopback TCP endpoint. |
+| `language_enabled` | Enable live analysis. Defaults to true. Apply a change with `:FerretLanguageRestart`. |
+| `language_server_path` | Path to a local ferretd executable for analysis. Defaults to the bundled executable. Apply a change with `:FerretLanguageRestart`. |
 
 Configure these values in a trusted vimrc. Relative local paths use Vim’s
 working directory. Use absolute paths when working across directories.
@@ -126,7 +160,7 @@ A Vim-managed daemon is private to Vim, as the VS Code and JetBrains execution
 daemons are private to their integration. Vim additionally offers explicit
 attachment as described above. Vim closes its private daemon and workspaces
 at exit or on reload. Deleting or wiping a source buffer requests cancellation
-of that buffer’s run. Ordinary editing leaves the daemon idle. [ferretd daemon API](https://github.com/MontFerret/ferretd/blob/v1.0.0-alpha.15/docs/development/daemon.md)
+of that buffer’s run. The execution daemon can remain idle during analysis. [ferretd daemon API](https://github.com/MontFerret/ferretd/blob/v1.0.0-alpha.15/docs/development/daemon.md)
 
 ## Development and verification
 
@@ -145,10 +179,11 @@ make test-installed vim TARGET=darwin-arm64
 
 Use `EDITORIUM_VIM` for an alternate console executable. Runtime tests require
 local loopback. The native suite uses the pinned daemon. The shared Go runner
-drives Vim through the native driver and asserts execution, runtime transitions,
-and Wire fixture behavior. Installed validation uses the downloaded ZIP in
-an isolated native package directory, runs a local program, and verifies a
-Wire binding is cancelled and released. Reports include editor, candidate,
+drives Vim through the native driver and asserts language features, runtime
+transitions, execution, and Wire fixture behavior. Installed validation uses
+the downloaded ZIPs in isolated native package directories. It exercises
+static editing, tests the bundled language job, runs a local program, and
+verifies Wire cancellation and cleanup. Reports include editor, candidate,
 daemon and installed archive identity, along with command and cleanup
 evidence. [Shared conformance guide](../../docs/architecture/conformance-testing.md#vim-driver)
 
@@ -165,9 +200,16 @@ cancellation, and duplicating Wire in Vimscript would put protocol ownership
 in the editor. The separate Go module is checked against `ferretd.json` during
 build. Installed binaries never depend on the fixture-only catalog proxy.
 
-For troubleshooting, use `:messages` and `:FerretOutput`. Check `:version` for
-job, channel, and timer support. Check `:scriptnames` if the commands are
-missing and `:setlocal filetype?` for a file-recognition problem. A missing or
-incompatible binary report identifies the executable or required API version.
-A lost daemon fails existing work. Start a new Run after restoring the
-connection. Debugging and language-server features are future milestones.
+For troubleshooting, use `:messages` for language startup and connection
+errors, and `:FerretOutput` for Run. Check `:version` for job, channel, timer,
+and text-property support. Check `:scriptnames` if the commands are missing
+and `:setlocal filetype?` for file recognition. Use `:setlocal omnifunc?` to
+see the active completion provider. After fixing a language binary or
+connection problem, use `:FerretLanguageRestart`.
+
+[investigation]: ../../docs/architecture/runtime-aware-language-analysis.md
+[descriptors]: https://github.com/MontFerret/ferret/issues/1101
+[discovery]: https://github.com/MontFerret/ferret/issues/1102
+[uapi]: https://github.com/MontFerret/api/issues/6
+[wire]: https://github.com/MontFerret/wire/issues/21
+[editorium-adoption]: https://github.com/MontFerret/editorium/issues/37

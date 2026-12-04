@@ -32,6 +32,8 @@ type observation struct {
 		Position *point
 	}
 	Categories []string
+	Signatures []string
+	Symbols    []string
 	PID        int
 }
 

@@ -4,9 +4,9 @@ The shared conformance suite covers language, debugging, execution, and runtime 
 
 The [runtime-aware language investigation](runtime-aware-language-analysis.md) exercises language requests and selected-runtime execution in the same editor session. It records the current behavior and the proposed regression cases for adopting runtime metadata.
 
-The experimental Vim integration runs the shared file-recognition case and a
-native static-language suite in console Vim. Its dedicated CI report strictly
-checks this scope.
+The experimental Vim integration qualifies the shared language, runtime, and
+Run cases in console Vim. Its dedicated CI report also checks native tests and
+installed static and runtime ZIPs.
 
 The original 44-contract audit covered commit `66f68f1`. Its native test references remain in the inventory below. The debugger and language qualification records identify the builds and hosts used for shared testing.
 
@@ -47,7 +47,7 @@ The Go runner owns the expectations and fixture lifecycle. The authenticated loo
 make test SUITE=conformance CASE=language
 make test vscode SUITE=conformance CASE=language
 make test jetbrains SUITE=conformance CASE=language.diagnostics
-make test vim SUITE=conformance CASE=language.file-recognition
+make test vim SUITE=conformance CASE=language
 make test SUITE=conformance CASE=debugger
 make test vscode SUITE=conformance CASE=debugger
 make test jetbrains SUITE=conformance CASE=debugger.lazy-pages.wire
@@ -67,20 +67,22 @@ Each Go run writes an expected `plan.json` under `.dist/conformance/<run>/`. Att
 ### Vim driver
 
 The shared runner drives classic Vim in silent Ex mode with an isolated
-configuration. Its native adapter reads actual buffer revisions and run
-observations from the Vim integration. The Go runner orchestrates the
-scenarios, starts the pinned daemon and Wire fixtures, and checks outcomes
-and release receipts. The installed sweep opens the actual downloaded static
-and runtime ZIPs in isolated native package directories and records their
-digests, the candidate, and local Run and Wire cancellation checks.
+configuration. Its adapter drives Vim’s completion, commands, popups, location
+lists, and semantic text properties and reads the actual buffers and run
+observations. The runner provides the pinned executable and Wire fixtures,
+checks process exits, and verifies Wire release receipts. Installed tests open
+the downloaded ZIPs in isolated package directories and record the ZIP digest,
+candidate, bundled language feature and cleanup checks, local Run, and Wire
+cancellation.
 
-Vim requires file recognition, runtime catalog and configuration behavior,
-and execution through both native and Wire runtimes. Run-only scenarios
+Vim requires all eleven shared language contracts, runtime catalog and
+configuration behavior, and execution through both native and Wire runtimes. Run-only scenarios
 exercise the Run parts of mixed Run and Debug contracts. The catalog retry
 case drives a one-time transport failure through a Vim-only test proxy that
-forwards to the same live pinned daemon. The packaged bridge excludes that
-fixture. LSP language features and debugger behavior remain outside Vim’s
-qualification. Vim has no accepted shared coverage gaps.
+forwards to the same live pinned daemon. A native language fixture controls
+publication and response order for race regressions. Both fixtures stay in
+test infrastructure. Debugger contracts remain planned, and Vim has no
+accepted shared coverage gaps.
 
 The profile remains experimental. Its dedicated PR report includes the
 Linux amd64, macOS arm64, and Windows amd64 workers. Focused static
@@ -120,8 +122,8 @@ The IDs below identify the 44 behavioral contracts. Each linked test points to t
 | `language.completion` — the declared local appears at the cursor | Editor [completion includes value][v-caps] | Docs [native completion][j-language] | Shared. Keyword, standard function, qualified function and unsaved local appear through native completion. The editor accepts a keyword into the dirty buffer. |
 | `language.hover` — hovering the target produces information about that symbol | Editor [nonempty hover][v-caps] | Docs [native hover][j-language] | Shared. Check standard-function documentation and a user-defined function signature through hover or Quick Documentation. |
 | `language.definition` — navigation reaches the declaration in the source | Editor [definition provider][v-caps] | Docs [same-document navigation][j-language] | Shared in `language.hover`. Navigate from a use to the declaration in the same file and verify its path and position. |
-| `language.signature` — a call site shows the declared function signature | Editor [signature help for add(left, right)][v-caps] | No corresponding native test located | Optional follow-up. The VS Code signature-help regression remains native. The shared hover signature assertion exercises a different editor action. |
-| `language.document-symbols` — an outline includes a declaration from the open file | Editor [nonempty document symbols][v-caps] | No corresponding native test located | Optional follow-up. The VS Code outline regression remains native. JetBrains outline presentation awaits shared qualification. |
+| `language.signature` — a call site shows the declared function signature | Editor [signature help for add(left, right)][v-caps] | Native Parameter Info with a correlated LSP reply | Shared. Assert a documented standard function and an unsaved declaration’s signature. Required for Vim and optional in the desktop profiles. |
+| `language.document-symbols` — an outline includes a declaration from the open file | Editor [nonempty document symbols][v-caps] | Native File Structure model and navigation | Shared. Verify the outline updates after an unsaved edit and navigates to the current declaration. Required for Vim and optional in the desktop profiles. |
 | `language.format` — formatting uses the dirty buffer and preserves its edits | Editor [dirty document and format on save][v-format] | Platform [formatter routing][j-lsp-format] | Shared. Assert complete saved and dirty buffer text, idempotence, disk bytes and sibling isolation. Keep editor-specific routing and format-on-save tests. |
 | `language.document-sync` — the next language action sees the latest unsaved revision | Editor [two unsaved replacements][v-format] | Platform [file eligibility][j-lsp-provider], Docs [LSP integration][j-language] | Shared in `language.diagnostics`. Whole-buffer and ranged edits, a multiline replacement, an astral character before an error, and save/close/reopen. Completion also checks a non-BMP cursor. |
 | `language.lifecycle` — analysis becomes available after opening an eligible file and recovers after restart | Unit [restart serialization][v-lsp-restart], Editor [explicit restart then diagnostics][v-diag] | Platform [starter receives a descriptor][j-lsp-provider] and [startup error][j-lsp-binary] | Shared. Lazy first analysis, explicit restart, dirty-document continuity, observed process loss, native failure state, recovery and independent process exit during workspace disposal. Keep serialization and startup-error regressions native. |

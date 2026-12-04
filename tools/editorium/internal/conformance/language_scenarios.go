@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 func checkDocumentRevision(method, previous, observed string) error {
@@ -137,6 +138,41 @@ func symbolInformation(s *languageSession) error {
 	s.require(target != nil && filepath.Clean(target.Path) == d.Path && target.Position != nil && *target.Position == (point{0, 4}), "unexpected definition: %+v", target)
 	d = s.edit(d, "return abs(-1)", nil)
 	s.hover(d, point{0, 8}, "abs", "number", "float", "absolute")
+	return s.err
+}
+
+func signatures(s *languageSession) error {
+	d := s.open("document.open", "query.fql")
+	s.diagnose(d, nil, nil)
+	original := d.Text
+	d = s.edit(d, "return math::abs(-1)", nil)
+	signature := s.document("signature", d, map[string]any{"position": point{0, 17}})
+	s.require(slices.ContainsFunc(signature.Signatures, func(label string) bool {
+		return strings.Contains(label, "math::abs(") && strings.Contains(label, "number")
+	}), "missing standard-library signature: %v", signature.Signatures)
+	d = s.edit(d, "func revised(left, right) => left + right\nreturn revised(1, 2)", nil)
+	signature = s.document("signature", d, map[string]any{"position": point{1, 17}})
+	s.require(slices.ContainsFunc(signature.Signatures, func(label string) bool {
+		return strings.Contains(label, "revised(") && strings.Contains(label, "left") && strings.Contains(label, "right")
+	}), "missing unsaved call signature: %v", signature.Signatures)
+	s.disk(d, original)
+	return s.err
+}
+
+func documentSymbols(s *languageSession) error {
+	d := s.open("document.open", "query.fql")
+	s.diagnose(d, nil, nil)
+	original := d.Text
+	initial := s.document("symbols", d, map[string]any{"label": "add"})
+	s.require(slices.Contains(initial.Symbols, "add") && initial.Target != nil &&
+		initial.Target.Path == d.Path && initial.Target.Position != nil && *initial.Target.Position == (point{1, 5}),
+		"missing saved outline symbol or target: %+v", initial)
+	d = s.edit(d, "// unsaved outline\nfunc revised(left) => left\nreturn revised(1)", nil)
+	edited := s.document("symbols", d, map[string]any{"label": "revised"})
+	s.require(slices.Contains(edited.Symbols, "revised") && !slices.Contains(edited.Symbols, "add") &&
+		edited.Target != nil && edited.Target.Path == d.Path && edited.Target.Position != nil && *edited.Target.Position == (point{1, 5}),
+		"missing current outline symbol or target: %+v", edited)
+	s.disk(d, original)
 	return s.err
 }
 
