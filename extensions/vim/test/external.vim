@@ -1,0 +1,24 @@
+runtime plugin/ferret.vim
+execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/runtime_helpers.vim')
+let g:ferret = {'bridge_path': $EDITORIUM_VIM_BUILT, 'daemon_endpoint': $EDITORIUM_VIM_EXTERNAL_ENDPOINT,
+      \ 'daemon_token_env': 'EDITORIUM_VIM_EXTERNAL_TOKEN', 'workspace_root': getcwd()}
+edit vim.fql
+let run = ferret#runtime#start(0, {})
+if $EDITORIUM_VIM_EXTERNAL_MODE ==# 'registered'
+  call FerretVimTestWait(run, {record -> get(record, 'admitted', 0)})
+  FerretCancel
+  let result = FerretVimTestTerminal(run)
+  call assert_equal('cancelled', result.outcome, string(result))
+else
+  let result = FerretVimTestTerminal(run)
+  call assert_equal('failed', result.outcome)
+  call assert_match('workspace .* is not registered', result.text)
+endif
+call assert_equal('', ferret#runtime#shutdown())
+for error in v:errors
+  echomsg error
+endfor
+if !empty(v:errors)
+  cquit
+endif
+qa!

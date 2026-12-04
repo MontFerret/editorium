@@ -2,25 +2,82 @@
 
 FERRET FOR VIM                                                   *ferret*
 
-Editorium detects .fql files, highlights Ferret v2 syntax, and sets Ferret
-comment leaders. Indentation follows your Vim settings. Enable filetype
-plugins and syntax in your vimrc: >
+Editorium detects .fql files, highlights Ferret v2 syntax, and sets comment
+leaders. Indentation follows your Vim settings. In your vimrc use >vim
 
     filetype plugin on
     syntax enable
 <
-For a local checkout, add its extensions/vim directory to 'runtimepath'
-before these commands. To install the standalone ZIP as a native package,
-extract its ferret-vim directory under pack/ferret/start in your Vim user
-directory. See |packages| and |'packpath'|.
+Install ferret-vim.zip for static editing or the runtime ZIP for your host.
+Extract its ferret-vim directory under pack/ferret/start in your Vim user
+directory. See |packages| and |'packpath'|. A checkout can also be added to
+'runtimepath'. Generate its help tags with |:helptags|.
 
-Use an after/ftplugin/ferret.vim file in your user runtime to customize
-Ferret buffer options. Use :setlocal filetype? to check detection and
-:scriptnames to check which runtime files loaded. For a checkout without
-help tags, run :helptags on its extensions/vim/doc directory.
+Vim 9.x supports static editing. A runtime build also needs +job, +channel
+and +timers. Runtime ZIPs include a Ferret bridge and ferretd. Vim starts
+these on the first Run or catalog request.
 
-This experimental integration targets Vim 9 and requires no daemon for
-editing. Runtime execution, debugging, and semantic language services are
-outside the foundation milestone.
+COMMANDS                                                 *ferret-commands*
+
+                                                            *:FerretRun*
+:FerretRun[!]        Run the saved .fql file in the current buffer. Use
+                    |:write| first if modified. The bang authorizes a
+                    normal write of this buffer and then Run. Give an
+                    unnamed buffer a saved filename first. Write failures
+                    and buffers that remain modified abort Run.
+
+                                                         *:FerretCancel*
+:FerretCancel        Request cancellation of this source or output buffer’s
+                    run. From another buffer, it targets the sole active
+                    run when there is one. Completion can win the race.
+
+                                                       *:FerretRuntimes*
+:FerretRuntimes      List the available runtimes and show the selection.
+:FerretRuntimes {name}
+                    Select this exact catalog name for later runs.
+:FerretRuntimes!     Follow the daemon default.
+
+                                                         *:FerretReload*
+:FerretReload        Apply changed runtime configuration and discover the
+                    catalog. Wait for active runs to finish first.
+
+                                                         *:FerretOutput*
+:FerretOutput        Open the scratch output. It includes status, return
+                    values and diagnostics. It can be closed and reopened
+                    without touching the source. Large results are marked
+                    when truncated.
+
+Optional mapping targets are <Plug>(FerretRun), <Plug>(FerretCancel) and
+<Plug>(FerretOutput). Map them in your vimrc to keys of your choice.
+
+CONFIGURATION                                              *ferret-config*
+
+Set a g:ferret Dictionary in your vimrc. Omitted entries use the defaults.
+
+    bridge_path      Path to the bridge. Restart Vim to adopt a change.
+    daemon_path      Path to ferretd. Defaults to the bundled executable.
+    runtime_config   Path to standard ferretd runtime configuration JSON.
+    runtime          Exact initial name. Empty follows the daemon default.
+    workspace_root   Compilation workspace. Defaults to the working
+                     directory if it contains the source or its parent.
+    daemon_endpoint  Explicit local endpoint for an external daemon.
+    daemon_token_env Environment variable with the TCP bearer token.
+
+Set b:ferret_run.parameters to a Dictionary of JSON-shaped bind values
+and b:ferret_run.working_directory to the optional runtime directory.
+A native relative directory resolves against the compilation workspace.
+Wire applications receive a nonblank override as entered. Runtime
+selection remains fixed for an active run.
+
+External daemons need an existing registration for the compilation
+workspace. Configure their Wire applications on the daemon. Vim closes
+its sessions and executions and leaves external registrations and daemon
+lifecycle with their owner. A separate installed daemon requires API 1.4+
+within major 1.
+
+For troubleshooting, check |:messages| and |:FerretOutput|. Check |:version|
+for job and channel support and |:scriptnames| for plugin loading. If the
+runtime configuration changed, use |:FerretReload| after current runs
+settle. A successful catalog can include offline Wire applications.
 
  vim:tw=78:ts=8:noet:ft=help:norl:

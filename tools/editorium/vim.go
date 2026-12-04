@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -93,8 +94,17 @@ func readVimJSON(path string, result any) error {
 
 func runVimOperation(ctx context.Context, root, operation string) error {
 	switch operation {
-	case "test", "lint":
+	case "prepare":
+		daemon, err := prepareVimRuntime(ctx, root)
+		if err == nil {
+			fmt.Println("Vim bridge:", vimDevelopmentBridge(root))
+			fmt.Println("Vim ferretd:", daemon.BinaryPath)
+		}
+		return err
+	case "test":
 		return testVim(ctx, root, nil, nil)
+	case "lint":
+		return errors.Join(testVimBridge(ctx, root, true), runVimNative(ctx, root, nil, nil))
 	case "clean":
 		return os.RemoveAll(vimDist(root))
 	default:
@@ -116,7 +126,40 @@ type vimTestCase struct {
 	Failure []string `xml:"failure,omitempty"`
 }
 
-func testVim(ctx context.Context, root string, environment []string, _ func(acquiredFerretd) error) (err error) {
+func testVim(ctx context.Context, root string, environment []string, record func(acquiredFerretd) error) error {
+	daemon, err := prepareVimRuntime(ctx, root)
+	if err != nil {
+		return err
+	}
+	if record != nil {
+		if err := record(daemon); err != nil {
+			return err
+		}
+	}
+	if err := buildVimCatalogProxy(ctx, root); err != nil {
+		return err
+	}
+	runtimeEnv := []string{
+		"EDITORIUM_VIM_BUILT=" + vimDevelopmentBridge(root), "EDITORIUM_VIM_DAEMON=" + daemon.BinaryPath,
+		"EDITORIUM_VIM_CATALOG_PROXY=" + vimCatalogProxy(root), "EDITORIUM_VIM_PROXY_DAEMON=" + daemon.BinaryPath,
+	}
+	return errors.Join(testVimBridge(ctx, root, false, append(runtimeEnv, "EDITORIUM_VIM_RUNTIME="+vimRoot(root))...),
+		runVimNative(ctx, root, environment, runtimeEnv))
+}
+
+func prepareVimRuntime(ctx context.Context, root string) (acquiredFerretd, error) {
+	target, err := detectHostFerretdTarget(runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		return acquiredFerretd{}, err
+	}
+	daemon, err := acquireFerretd(ctx, root, target, nil)
+	if err != nil {
+		return acquiredFerretd{}, err
+	}
+	return daemon, buildVimBridge(ctx, root, target, vimDevelopmentBridge(root))
+}
+
+func runVimNative(ctx context.Context, root string, environment, runtimeEnv []string) (err error) {
 	directory, err := os.MkdirTemp("", "editorium-vim-native-")
 	if err != nil {
 		return err
@@ -127,7 +170,10 @@ func testVim(ctx context.Context, root string, environment []string, _ func(acqu
 		return err
 	}
 	output := filepath.Join(directory, "native-result.json")
-	log, runErr := runVimScript(ctx, root, directory, "native", "EDITORIUM_VIM_RUNTIME="+vimRoot(root), "EDITORIUM_VIM_OUTPUT="+output)
+	log, runErr := runVimScript(ctx, root, directory, "native", append([]string{
+		"EDITORIUM_VIM_RUNTIME=" + vimRoot(root), "EDITORIUM_VIM_OUTPUT=" + output,
+		"EDITORIUM_VIM_DAEMON=", "EDITORIUM_VIM_BUILT=",
+	}, runtimeEnv...)...)
 	var reports, expected string
 	for _, entry := range environment {
 		key, value, _ := strings.Cut(entry, "=")
@@ -151,14 +197,14 @@ func testVim(ctx context.Context, root string, environment []string, _ func(acqu
 	if expected != "" && expected != strconv.Itoa(version) {
 		err = errors.Join(err, fmt.Errorf("native Vim version %d differs from planned %s", version, expected))
 	}
-	err = errors.Join(err, runErr, reportVimNative(reports, result))
+	err = errors.Join(err, runErr, reportVimNative(reports, result, len(runtimeEnv) > 0))
 	if err == nil {
 		fmt.Printf("Vim %d: %d native tests passed\n", version, len(result.Tests))
 	}
 	return err
 }
 
-func reportVimNative(reports string, result vimNativeResult) error {
+func reportVimNative(reports string, result vimNativeResult, runtimeTests bool) error {
 	suite := struct {
 		XMLName  xml.Name      `xml:"testsuite"`
 		Name     string        `xml:"name,attr"`
@@ -168,6 +214,11 @@ func reportVimNative(reports string, result vimNativeResult) error {
 		Cases    []vimTestCase `xml:"testcase"`
 	}{Name: "Vim", Version: result.Version, Tests: len(result.Tests)}
 	expected := map[string]bool{"Recognition": true, "FiletypeOverride": true, "BufferOptions": true, "Syntax": true, "Latin1Syntax": true}
+	if runtimeTests {
+		for _, name := range []string{"Commands", "SaveAndRun", "WriteModifiedAgain", "FailuresAndRecovery", "CancellationAndReload", "Configuration", "Shutdown"} {
+			expected[name] = true
+		}
+	}
 	var err error
 	for _, test := range result.Tests {
 		if !expected[test.Name] {

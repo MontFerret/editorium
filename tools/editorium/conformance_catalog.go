@@ -24,7 +24,7 @@ type conformanceIntegration struct {
 	Host          func(context.Context, string, string, ferretdTarget, acquiredFerretd) (conformance.Host, error)
 	Enforced      bool
 	Experimental  bool
-	Daemonless    bool
+	Daemonless    func(string) bool
 }
 
 var conformanceIntegrations = []conformanceIntegration{
@@ -64,11 +64,12 @@ var conformanceIntegrations = []conformanceIntegration{
 		},
 	},
 	{
-		Name: "vim", Experimental: true, Daemonless: true,
-		Test: testVim, NativeSuites: []string{"vim.xml"}, Native: runVimOperation,
+		Name: "vim", Experimental: true,
+		Daemonless: func(selection string) bool { return selection == "language.file-recognition" },
+		Test:       testVim, NativeSuites: []string{"vim.xml"}, Native: runVimOperation,
 		JobLabel: "Test Vim", Policy: vimConformancePolicy,
 		Profile:       func(string) (string, string, error) { return "Vim 9.x", "", nil },
-		HostedProfile: vimHostedProfile, Host: vimConformanceHost,
+		HostedProfile: vimHostedProfile, Host: vimConformanceHost, Prepare: prepareVimConformance,
 	},
 }
 

@@ -62,7 +62,7 @@ func runConformanceWorker(ctx context.Context, root string, plan conformance.Pla
 			return fmt.Errorf("acquired daemon differs from planned artifact %s", worker.DaemonArtifact)
 		}
 	}
-	if adapter.Prepare != nil {
+	if adapter.Prepare != nil && worker.DaemonArtifact != "" {
 		started := time.Now()
 		prepared, cancel := context.WithTimeout(ctx, 12*time.Minute)
 		err := adapter.Prepare(prepared, root)

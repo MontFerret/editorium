@@ -11,8 +11,17 @@ type Case struct {
 	debugger                     func(*debugSession) error
 	wire                         bool
 	withoutDaemon                bool
+	runCoverage                  runCoverage
 	observations                 map[string][]int
 }
+
+type runCoverage uint8
+
+const (
+	anyRunCoverage runCoverage = iota
+	runAndDebugCoverage
+	runOnlyCoverage
+)
 
 func Select(filter string) []Case {
 	const query = "language/query.fql"

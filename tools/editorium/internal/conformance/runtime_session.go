@@ -17,6 +17,7 @@ type runtimeSession struct {
 	executionSession
 	fixtures *runtimeEnvironment
 	runtime  *runtimeEvidence
+	runOnly  bool
 }
 
 func (s *runtimeSession) application(name string) *runtimeApplication {
@@ -333,6 +334,9 @@ func (s *runtimeSession) rejectedDebug(id string, active int, diagnostics ...str
 
 func (s *runtimeSession) runAndDebug(name, marker string, app *runtimeApplication) {
 	s.runOn("identity", name, fmt.Sprintf("%q", marker), nil, app)
+	if s.runOnly {
+		return
+	}
 	debug := s.pause(name, app)
 	s.locals(debug, marker)
 	s.stopDebug(debug, app)
@@ -341,6 +345,9 @@ func (s *runtimeSession) runAndDebug(name, marker string, app *runtimeApplicatio
 func (s *runtimeSession) checkOfflineLaunches(description string) {
 	run := s.rejectedRun("identity", "unavailable")
 	s.require(run.Runtime == offlineRuntime && run.Provider == "wire", "Run failure had wrong runtime binding: %+v", run)
+	if s.runOnly {
+		return
+	}
 	debug := s.rejectedDebug(description, -1, "unavailable")
 	s.require(diagnosticMatches(debug.Diagnostic, "offline"), "Debug failure lacked offline runtime name: %+v", debug)
 }

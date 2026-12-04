@@ -170,11 +170,18 @@ function! s:Latin1Syntax() abort
 endfunction
 
 let s:results = []
-for s:name in ['Recognition', 'FiletypeOverride', 'BufferOptions', 'Syntax', 'Latin1Syntax']
+let s:cases = map(['Recognition', 'FiletypeOverride', 'BufferOptions', 'Syntax', 'Latin1Syntax'],
+      \ {_, name -> [name, function('s:' . name)]})
+if !empty($EDITORIUM_VIM_DAEMON)
+  let g:ferret = {'bridge_path': $EDITORIUM_VIM_BUILT, 'daemon_path': $EDITORIUM_VIM_DAEMON}
+  execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/runtime_native.vim')
+  call extend(s:cases, FerretVimRuntimeCases())
+endif
+for [s:name, s:Case] in s:cases
   let v:errors = []
   try
     %bwipeout!
-    call call(function('s:' . s:name), [])
+    call call(s:Case, [])
   catch
     call add(v:errors, v:exception . ' at ' . v:throwpoint)
   endtry

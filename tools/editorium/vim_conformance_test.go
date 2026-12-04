@@ -23,18 +23,25 @@ func TestVimConformancePlan(t *testing.T) {
 			t.Fatalf("Vim received a coverage exception: %+v", cell.Exception)
 		}
 	}
-	if !slices.Equal(selected, []string{"language.file-recognition"}) {
+	if len(selected) != 22 || !slices.Contains(selected, "language.file-recognition") ||
+		!slices.Contains(selected, "runtime.run-only.config-change") || slices.Contains(selected, "execution.isolation.run-debug") {
 		t.Fatalf("unexpected cases %v", selected)
 	}
 	worker := &plan.Workers[0]
-	if worker.DaemonArtifact != "" || worker.DaemonDigest != "" || !worker.Experimental || worker.Enforced {
+	if worker.DaemonArtifact == "" || worker.DaemonDigest != "" || !worker.Experimental || worker.Enforced {
 		t.Fatalf("unexpected Vim worker: %+v", *worker)
 	}
 	if err := validateConformancePlanInputs(t.Context(), root, plan); err != nil {
 		t.Fatal(err)
 	}
-	worker.DaemonDigest = strings.Repeat("a", 64)
-	if err := validateConformancePlanInputs(t.Context(), root, plan); err == nil {
+	static, err := buildConformancePlan(t.Context(), root, []string{"vim"}, conformance.Plan{
+		Profile: conformance.Development, Selection: "language.file-recognition",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	static.Workers[0].DaemonDigest = strings.Repeat("a", 64)
+	if err := validateConformancePlanInputs(t.Context(), root, static); err == nil {
 		t.Fatal("daemon digest was accepted on a static worker")
 	}
 	for _, profile := range []conformance.Profile{conformance.Admission, conformance.Release} {
@@ -57,6 +64,7 @@ func TestDaemonlessWorkerRejectsDaemonScenario(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan.Cells = nil
+	plan.Workers[0].DaemonArtifact = ""
 	policy := vimConformancePolicy()
 	policy.Requirements["language.completion"] = conformance.Required
 	if _, err := conformance.GeneratePlan(plan, map[string]conformance.Policy{"vim": policy}, conformance.Select("")); err == nil || !strings.Contains(err.Error(), "requires a daemon for language.completion") {

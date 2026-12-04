@@ -1,87 +1,168 @@
 # Ferret for Vim
 
-Editorium's experimental Vim integration recognizes `.fql` files, highlights
-Ferret v2 syntax, and sets buffer-local line and block comment leaders. Editing
-uses your Vim indentation settings and color scheme. Run and Debug are planned.
-Semantic diagnostics, completion, navigation, and formatting are outside this
-milestone.
+Editorium’s experimental Vim integration recognizes and highlights `.fql` files,
+sets comment leaders, and runs saved Ferret programs on native or
+application-hosted Wire runtimes.
 
-## Compatibility
+## Install
 
-Use classic Vim 9.0 or later in the 9.x series with syntax highlighting and
-Vimscript enabled. The hosted validation targets Linux amd64 at Vim 9.0.0000,
-macOS arm64 with system Vim, and Windows amd64 at Vim 9.2.1470. Refer to the
-**Vim validation** checks of the candidate for verified patch versions and
-platforms. The developer conformance harness requires console Vim with
-`+channel`. Editing requires Vim alone. Neovim compatibility is unverified.
+Use classic Vim 9.x. Static editing requires Vim with syntax and Vimscript.
+Execution also requires `+job`, `+channel`, and `+timers`. Hosted validation covers
+Linux amd64 at Vim 9.0.0000, macOS arm64 with system Vim, and Windows amd64
+at Vim 9.2.1470. The classic Vim packages have no Neovim qualification.
 
-## Installation
+Enable filetype plugins and syntax in your vimrc.
 
-Enable filetype plugins and syntax in your Vim configuration.
-
-```vim
+~~~vim
 filetype plugin on
 syntax enable
-```
+~~~
 
-- **Local checkout.** Before the lines above, add
-  `execute 'set runtimepath^=' . fnameescape('/path/to/editorium/extensions/vim')`
-  to your vimrc. Run `:helptags /path/to/editorium/extensions/vim/doc` for `:help ferret`.
-- **Vim native package.** Extract `ferret-vim.zip` into
-  `~/.vim/pack/ferret/start/` on Unix-like systems or
-  `$HOME/vimfiles/pack/ferret/start/` on Windows. The resulting `ferret-vim`
-  directory contains `ftdetect`, `ftplugin`, `syntax`, and `doc`. Restart Vim.
-- **Plugin manager.** Configure the repository subdirectory as the runtime
-  root. With vim-plug, add this between its `plug#begin()` and `plug#end()` calls.
+Download the Vim artifact from a passing Editorium validation run. Use
+`ferret-vim.zip` for static editing, or choose the ZIP for your runtime target.
 
-  ```vim
-  Plug 'MontFerret/editorium', {'rtp': 'extensions/vim'}
-  ```
+| ZIP | Host |
+| --- | --- |
+| `ferret-vim-linux-x64.zip` | Linux amd64 |
+| `ferret-vim-darwin-arm64.zip` | macOS arm64 |
+| `ferret-vim-win32-x64.zip` | Windows amd64 |
 
-Download the standalone ZIP from a passing Editorium validation run's
-`ferret-vim-<attempt>` artifact, or build it from the checkout.
+Verify the ZIP with the artifact’s `checksums.txt`. Extract its ferret-vim
+directory into ~/.vim/pack/ferret/start/ on Unix or
+$HOME/vimfiles/pack/ferret/start/ on Windows. Install one flavor at a time.
+Runtime ZIPs include the bridge, pinned ferretd, their checksums, version
+metadata, and license notices. Preserve file permissions when extracting a
+Unix ZIP. Installation and routine editing start no runtime processes.
+
+For a checkout, prepend extensions/vim to 'runtimepath' before enabling
+filetypes and syntax. With vim-plug, use the repository’s extensions/vim
+subdirectory as its runtime root. Generate help tags with `:helptags` pointing
+at extensions/vim/doc. For checkout-based execution, run
+make prepare vim and configure the absolute development bridge and daemon
+paths it prints.
+
+## Run and inspect output
+
+- `:FerretRun` runs the saved `.fql` file in the current buffer. If it is modified,
+  use `:w` first or explicitly authorize a normal write with `:FerretRun!`.
+  An unnamed file needs a name and an initial save. Vim aborts Run if saving
+  fails or the buffer remains modified. Other buffers keep their edits.
+- `:FerretOutput` opens the current source’s scratch buffer, or the latest run
+  from another buffer. It shows the runtime, terminal status, returned value,
+  and diagnostics. An explicit JSON null remains visible. Empty output has
+  no result line. Failed invocations can show partial output. The display
+  caps result text at 256 KiB and 2,000 lines and explicitly marks truncation.
+  Background updates leave dismissed windows closed.
+- `:FerretCancel` targets the current source or output buffer. Elsewhere Vim
+  cancels the sole active run or asks you to switch buffers when several are
+  active. Cancellation remains pending until ferretd confirms it. If completion
+  wins the race, output shows the completed result. Other files can run
+  concurrently and retain their own results.
+
+Optional Vim mappings can use `<Plug>(FerretRun)`, `<Plug>(FerretCancel)`, and
+`<Plug>(FerretOutput)`. For example, add these lines.
+
+~~~vim
+nmap <leader>fr <Plug>(FerretRun)
+nmap <leader>fc <Plug>(FerretCancel)
+nmap <leader>fo <Plug>(FerretOutput)
+~~~
+
+## Runtime selection and configuration
+
+Use `:FerretRuntimes` to discover the daemon catalog and inspect the selection.
+Use `:FerretRuntimes {name}` to select an exact name, or `:FerretRuntimes!` to
+follow the daemon default. Completion uses the last successful catalog.
+Selection lasts for the Vim session. Set `g:ferret.runtime` in your vimrc for
+a persistent initial selection. An offline Wire application can appear in
+the catalog. An unavailable selection stays visible and Run reports the
+failure rather than choosing another runtime.
+
+| `g:ferret` key | Meaning |
+| --- | --- |
+| `bridge_path` | Optional path to the Vim bridge. Restart Vim to apply a bridge executable change. |
+| `daemon_path` | Optional path to a separately installed ferretd. The bundled path is used when omitted in managed mode. |
+| `runtime_config` | Path to the standard ferretd runtime JSON file for a managed daemon. |
+| runtime | Exact initial selection. The empty string follows the daemon default. |
+| `workspace_root` | Compilation workspace. By default Vim uses its effective working directory if it contains the source, or the source parent. |
+| `daemon_endpoint` | Explicit independently managed ferretd endpoint. |
+| `daemon_token_env` | Environment variable containing the bearer token for an explicit loopback TCP endpoint. |
+
+Configure these values in a trusted vimrc. Relative local paths use Vim’s
+working directory. Use absolute paths when working across directories.
+ferretd API 1.4 or a later minor version in major 1 is required.
+
+~~~vim
+let g:ferret = {'runtime_config': '/path/to/runtimes.json', 'runtime': 'App'}
+let b:ferret_run = {'parameters': {'limit': 10}, 'working_directory': ''}
+~~~
+
+A native working-directory override resolves against the compilation workspace.
+A nonblank Wire override is sent verbatim to the application. A blank override
+uses the provider default. The compiler retains the saved source’s workspace
+identity. Add independent Wire applications to the daemon JSON using the
+standard runtime configuration. Connect settings and TLS follow that file.
+The first catalog or Run request adopts the settings. Changing the config path
+or its contents requires `:FerretReload`. Wait for active runs to finish cleanup
+first. A catalog request can retry discovery against a live daemon. Use Reload
+to repair a failed replacement.
+
+### External daemon ownership
+
+Set `daemon_endpoint` to attach to a local Unix socket, Windows named pipe, or
+authenticated IPv4 loopback TCP endpoint supported by ferretd. For TCP, name
+the environment variable that contains the token with `daemon_token_env`. Set
+the runtime catalog on the external daemon and omit `daemon_path` and
+`runtime_config` when attaching. The daemon owner must register the workspace
+root through the Workspace API. Vim uses that registration and will report
+the root if it is missing or removed. Vim creates and closes its own run
+sessions and executions. The owner retains the shared workspace and daemon.
+
+A Vim-managed daemon is private to Vim, as the VS Code and JetBrains execution
+daemons are private to their integration. Vim additionally offers explicit
+attachment as described above. Vim closes its private daemon and workspaces
+at exit or on reload. Wiping a source buffer requests cancellation of that
+buffer’s run. Ordinary editing leaves the daemon idle. [ferretd daemon API](https://github.com/MontFerret/ferretd/blob/v1.0.0-alpha.15/docs/development/daemon.md)
 
 ## Development and verification
 
-Run these commands from the repository root with GNU Make, the repository Go
-toolchain, and classic console Vim. Set `EDITORIUM_VIM` to select an alternate
-Vim executable. `make lint vim` sources the runtime and checks it in real Vim
-through the native suite.
-
-```sh
+~~~sh
+make prepare vim
+make lint vim
 make test vim SUITE=native
-make test vim SUITE=conformance CASE=language.file-recognition
+make test vim SUITE=conformance
 make package vim
 make package-check vim
 make test-installed vim
-```
+make package vim TARGET=darwin-arm64
+make package-check vim TARGET=darwin-arm64
+make test-installed vim TARGET=darwin-arm64
+~~~
 
-The package command writes `.dist/vim/ferret-vim.zip`. The installed check
-loads that ZIP in a fresh package directory and verifies filetype, syntax,
-comment options, and `:help ferret`. The shared case writes the plan, editor
-and bridge logs, results and cleanup receipts under `.dist/conformance/`.
-CI builds the standalone ZIP once on Linux. Each hosted worker downloads that
-artifact, runs the installed check, and verifies its recorded SHA-256 against
-the build job's digest. Worker artifacts retain native JUnit XML and the
-installed check's receipt.
-See the [conformance guide](../../docs/architecture/conformance-testing.md#vim-driver).
+Use `EDITORIUM_VIM` for an alternate console executable. Runtime tests require
+local loopback. The native suite uses the pinned daemon. The shared Go runner
+drives Vim through the native driver and asserts execution, runtime transitions,
+and Wire fixture behavior. Installed validation uses the downloaded ZIP in
+an isolated native package directory, runs a local program, and verifies a
+Wire binding is cancelled and released. Reports include editor, candidate,
+daemon and installed archive identity, along with command and cleanup
+evidence. [Shared conformance guide](../../docs/architecture/conformance-testing.md#vim-driver)
 
-The plugin runtime lives in `ftdetect/`, `ftplugin/`, `syntax/`, and `doc/`.
-`test/` contains the native regressions, headless driver, and installed smoke.
-Use the Ferret v2 lexer and parser linked from the daemon pin when updating
-syntax. The checked-in rules currently follow the
-[Ferret v2.0.0-alpha.63 grammar](https://github.com/MontFerret/ferret/tree/v2.0.0-alpha.63/pkg/parser/antlr).
+The plugin owns commands, settings, the run-to-buffer association, and scratch
+output. Its editor-local Go bridge handles versioned, bounded JSON lines on
+private job pipes and delegates daemon negotiation, catalog, workspaces, and
+execution to ferretd’s Go client. ferretd uses upstream Wire clients for
+application runtimes. The bridge manages a private daemon when needed and
+owns each run’s acquisition, cancellation, and cleanup. The message envelope
+can carry later capabilities independently of these runtime commands. Lab’s
+CLI test reporters cannot supply catalog identity or authoritative execution
+cancellation, and duplicating Wire in Vimscript would put protocol ownership
+in the editor. The separate Go module is checked against `ferretd.json` during
+build. Installed binaries never depend on the fixture-only catalog proxy.
 
-## Troubleshooting
-
-- Run `:setlocal filetype?` in a `.fql` buffer. Use `:scriptnames` to confirm
-  which runtime files loaded. If you explicitly set a different filetype,
-  use `:setlocal filetype=ferret` to select Ferret for that buffer.
-- Run `:syntax enable` if the buffer has the correct filetype and no colors.
-  The plugin links to standard highlight groups in your color scheme.
-- Put buffer-specific customizations in `after/ftplugin/ferret.vim` in your
-  Vim configuration. Use `:verbose setlocal commentstring?` to check where
-  the option was last set.
-- For conformance startup failures, check `vim --version` for `+channel`,
-  confirm `EDITORIUM_VIM` selects console Vim, and inspect the attempt's editor
-  and bridge logs.
+For troubleshooting, use `:messages` and `:FerretOutput`. Check `:version` for
+job, channel, and timer support. Check `:scriptnames` if the commands are
+missing and `:setlocal filetype?` for a file-recognition problem. A missing or
+incompatible binary report identifies the executable or required API version.
+A lost daemon fails existing work. Start a new Run after restoring the
+connection. Debugging and language-server features are future milestones.
