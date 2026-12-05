@@ -327,7 +327,7 @@ func fingerprint(path string) ([32]byte, error) {
 }
 
 func canonicalFile(path string) (string, error) {
-	value, err := filepath.EvalSymlinks(path)
+	value, err := physicalPath(path)
 	if err != nil {
 		return "", err
 	}
@@ -342,7 +342,7 @@ func canonicalFile(path string) (string, error) {
 }
 
 func canonicalDirectory(path string) (string, error) {
-	value, err := filepath.EvalSymlinks(path)
+	value, err := physicalPath(path)
 	if err != nil {
 		return "", err
 	}

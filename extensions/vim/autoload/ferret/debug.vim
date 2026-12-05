@@ -132,6 +132,7 @@ function! ferret#debug#event(packet) abort
     if data.state ==# 'running' || data.state ==# 'suspended' | let r.launched = 1 | endif
     let r.generation = data.generation
     let r.root = ferret#breakpoint#path(data.workspace)
+    let r.program = ferret#breakpoint#path(data.program)
     let r.runtime = data.runtime
     let r.provider = data.provider
   elseif event ==# 'debug.adapter'
@@ -177,7 +178,9 @@ function! s:Navigate(r, frame, mark) abort
   if empty(path) || !filereadable(path)
     let a:r.notice = 'Source unavailable: ' . path | return
   endif
-  let buffer = bufnr(path)
+  let physical = ferret#breakpoint#path(path)
+  let owner = has('win32') ? physical ==? a:r.program : physical ==# a:r.program
+  let buffer = owner && bufexists(a:r.source) ? a:r.source : bufnr(path)
   if buffer < 0 | let buffer = bufadd(path) | endif
   call bufload(buffer)
   if a:r.mismatch || getbufvar(buffer, '&fileformat') ==# 'mac' || (getbufvar(buffer, '&modified') && sha256(ferret#text#source(buffer)) !=# a:r.digest)

@@ -57,9 +57,10 @@ function! s:DebugAdmission() abort
   call assert_equal('completed',r.state,string(r.terminal))
   call assert_equal(['RETURN 2'],readfile('debug admission.fql'))
   call mkdir('real-debug-root')
-  call writefile(['RETURN 42'], 'real-debug-root/main.fql')
+  call writefile(['LET n = 40', 'RETURN n + 2'], 'real-debug-root/main.fql')
   if has('win32')
-    call system('cmd /c mklink /J linked-debug-root real-debug-root')
+    let target = fnamemodify('real-debug-root/main.fql', ':p:h')
+    call system('cmd /c mklink /J linked-debug-root ' . shellescape(target))
   else
     call system('ln -s real-debug-root linked-debug-root')
   endif
@@ -68,8 +69,18 @@ function! s:DebugAdmission() abort
   try
     let g:ferret.workspace_root = fnamemodify('linked-debug-root', ':p')
     edit linked-debug-root/main.fql
+    let original = bufnr()
+    call cursor(2, 1)
+    FerretBreakpoint
+    call cursor(1, 1)
     let linked = ferret#debug#session(ferret#debug#launch(0))
+    call FerretVimDebugWait({-> !empty(linked.stop) || !empty(linked.terminal)}, 'breakpoint through linked workspace')
+    if empty(linked.stop) | throw 'Linked workspace did not stop: ' . string(linked.terminal) | endif
+    call assert_equal([original,2], [bufnr(),line('.')], 'navigate in original linked source buffer')
+    call assert_equal('FerretBreakpointVerified', sign_getplaced(original,{'group':'FerretBreakpoints'})[0].signs[0].name)
+    FerretContinue
     call FerretVimDebugWait({-> !empty(linked.terminal)}, 'debug through linked workspace')
+    FerretClearBreakpoints
     call assert_equal('completed',linked.state,string(linked.terminal))
     call assert_match('42',join(linked.output))
   finally

@@ -105,7 +105,15 @@ func (s *debugSession) replace(path string, lines []int) error {
 	s.versions[path]++
 	version := s.versions[path]
 	s.syncPending++
-	_, err := s.issue("setBreakpoints", map[string]any{"source": map[string]string{"path": path}, "breakpoints": points}, debugPending{complete: func(raw json.RawMessage, err error) error {
+	// Keep editor bindings keyed by the requested filename. The adapter and
+	// breakpoint must agree on the program when Vim uses a workspace alias.
+	adapterPath := path
+	if samePath(path, s.input.Path) || samePath(path, s.sourcePath) {
+		adapterPath = s.program
+	} else if resolved, err := physicalPath(path); err == nil && samePath(resolved, s.sourcePath) {
+		adapterPath = s.program
+	}
+	_, err := s.issue("setBreakpoints", map[string]any{"source": map[string]string{"path": adapterPath}, "breakpoints": points}, debugPending{complete: func(raw json.RawMessage, err error) error {
 		s.syncPending--
 		if err != nil {
 			return err

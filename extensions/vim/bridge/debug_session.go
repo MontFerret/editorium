@@ -117,7 +117,7 @@ func (s *debugSession) prepare() error {
 	}
 	path, err := canonicalFile(in.Path)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve debugger source %q: %w", in.Path, err)
 	}
 	if filepath.Ext(in.Path) != ".fql" {
 		return errors.New("Debug requires a saved .fql file")
@@ -191,7 +191,7 @@ func (s *debugSession) publish(event string, data any) {
 
 func (s *debugSession) change(state string) {
 	s.state = state
-	s.publish("state", map[string]any{"state": state, "workspace": s.root, "generation": s.generation, "runtime": s.name, "provider": s.provider})
+	s.publish("state", map[string]any{"state": state, "workspace": s.root, "program": s.program, "generation": s.generation, "runtime": s.name, "provider": s.provider})
 }
 
 func (s *debugSession) issue(command string, args any, p debugPending) (int, error) {
