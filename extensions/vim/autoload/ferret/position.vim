@@ -20,8 +20,8 @@ endfunction
 function! ferret#position#index(text, eol) abort
   let index = {'lines': [], 'rows': []}
   " Vim can match an unrepresentable Unicode regexp atom as an empty string.
-  let breaks = &encoding ==# 'utf-8' ? '\Z\%(\r\|\%u2028\|\%u2029\)' : '\r'
-  let physical = split(a:text, '\Z\n', 1)
+  let breaks = &encoding ==# 'utf-8' ? '\%#=1\Z\%(\r\|\%u2028\|\%u2029\)' : '\r'
+  let physical = ferret#text#lines(a:text)
   let offset = 0
   for i in range(len(physical))
     let text = physical[i]

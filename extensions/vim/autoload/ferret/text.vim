@@ -20,8 +20,13 @@ function! ferret#text#source(buffer) abort
   return join(lines, "\n") . (getbufvar(a:buffer, '&endofline') ? "\n" : '')
 endfunction
 
+" Vim's NFA engine can consume combining marks following a matched newline.
+function! ferret#text#lines(text) abort
+  return split(a:text, '\%#=1\Z\n', 1)
+endfunction
+
 function! ferret#text#parts(text) abort
-  let lines = split(a:text, '\Z\n', 1)
+  let lines = ferret#text#lines(a:text)
   let eol = strpart(a:text, strlen(a:text) - 1) ==# "\n"
   if eol
     call remove(lines, -1)

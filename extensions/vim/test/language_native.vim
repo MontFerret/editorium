@@ -131,14 +131,20 @@ function! s:LanguagePositions() abort
   silent undo
   call assert_equal('RETURN {a:1}', getline('$'))
 
-  for separator in ["\n", "\r", "\u2028", "\u2029"]
-    let text = 'a' . separator . "\u0301b"
-    let positions = ferret#position#index(text, 0)
-    let expected = separator ==# "\n" ? [2, 3] : [1, strlen(text)]
-    call assert_equal(expected, ferret#position#point(positions, 1, 1))
-    call assert_equal({'line': 1, 'character': 1}, call('ferret#position#cursor', [positions] + expected))
-  endfor
-  call assert_equal([['a', "\u0301b"], 0], ferret#text#parts("a\n\u0301b"))
+  let engine = &regexpengine
+  try
+    set regexpengine=2
+    for separator in ["\n", "\r", "\u2028", "\u2029"]
+      let text = 'a' . separator . "\u0301b"
+      let positions = ferret#position#index(text, 0)
+      let expected = separator ==# "\n" ? [2, 3] : [1, strlen(text)]
+      call assert_equal(expected, ferret#position#point(positions, 1, 1))
+      call assert_equal({'line': 1, 'character': 1}, call('ferret#position#cursor', [positions] + expected))
+    endfor
+    call assert_equal([['a', "\u0301b"], 0], ferret#text#parts("a\n\u0301b"))
+  finally
+    let &regexpengine = engine
+  endtry
   let sample = "🙂e\u0301\u2028\u2029x\r\ny\r"
   let positions = ferret#position#index(sample, 0)
   for [line, unit, row, col, byte] in [[0, 0, 1, 1, 0], [0, 2, 1, 5, 4], [0, 3, 1, 6, 5],
