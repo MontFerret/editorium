@@ -33,6 +33,18 @@ type catalog struct {
 	Entries []client.RuntimeDescriptor `json:"entries"`
 }
 
+func (c catalog) selected(name string) (client.RuntimeDescriptor, error) {
+	if name == "" {
+		name = c.Default
+	}
+	for _, entry := range c.Entries {
+		if entry.Name == name {
+			return entry, nil
+		}
+	}
+	return client.RuntimeDescriptor{}, fmt.Errorf("selected runtime %q is unavailable; choose an entry with :FerretRuntimes", name)
+}
+
 type processStatus struct {
 	Mode   string
 	Config string

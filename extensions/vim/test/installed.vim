@@ -50,6 +50,21 @@ if !empty($EDITORIUM_VIM_INSTALLED_TARGET)
       call assert_equal('true', s:local.result)
       call add(s:checks, 'local-run')
     endif
+    execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/debug_native.vim')
+    call writefile(['RETURN 3'], 'startup debug.fql')
+    edit startup\ debug.fql
+    let b:ferret_run = {'runtime':'App'}
+    let s:starting = ferret#debug#session(ferret#debug#launch(0))
+    call FerretVimDebugWait({-> filereadable($EDITORIUM_VIM_WIRE_MARKER . '.compile') || !empty(s:starting.terminal)}, 'held Wire compile')
+    call assert_true(filereadable($EDITORIUM_VIM_WIRE_MARKER . '.compile'))
+    FerretStop
+    call FerretVimDebugWait({-> s:starting.state ==# 'terminating'}, 'accepted startup stop')
+    call writefile([], $EDITORIUM_VIM_WIRE_MARKER . '.stop')
+    call FerretVimDebugWait({-> !empty(s:starting.terminal)}, 'cancel held debug launch')
+    call assert_equal('cancelled',s:starting.state,string(s:starting.terminal))
+    call assert_true(s:starting.terminal.shutdownRequested && !s:starting.terminal.forced)
+    call assert_equal(0,s:starting.terminal.code)
+    if empty(v:errors) | call add(s:checks,'debug-startup-cancel') | endif
     call writefile(['RETURN DEMO::BLOCK(@token)'], 'installed wire.fql')
     edit installed\ wire.fql
     let s:run = ferret#runtime#start(0, {'runtime': 'App', 'parameters': {'token': 'installed'}})
@@ -61,7 +76,6 @@ if !empty($EDITORIUM_VIM_INSTALLED_TARGET)
     if s:wire.outcome ==# 'cancelled'
       call add(s:checks, 'wire-cancel')
     endif
-    execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/debug_native.vim')
     call FerretVimDebugSmoke('local')
     if empty(v:errors) | call add(s:checks,'local-debug') | endif
     call FerretVimDebugSmoke('App')

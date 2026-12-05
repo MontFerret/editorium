@@ -33,24 +33,28 @@ type debugSession struct {
 	cancel   context.CancelFunc
 	commands chan debugCommand
 
-	process   processStatus // protected by manager.mu
-	transport *debugTransport
+	sourcePath string        // canonical, protected by manager.mu
+	process    processStatus // protected by manager.mu
+	transport  *debugTransport
 
 	input                           debugInput
 	config                          configuration
 	saved                           [32]byte
+	program                         string
 	root, name, provider, directory string
 
 	state                                                string
 	generation, frame, thread, sequence, syncPending     int
 	configured, initialized, armed, stoppedByUser, ended bool
+	disconnecting                                        bool
 	controlSeq                                           int
 
-	exitCode   *int
-	diagnostic string
-	pending    map[int]debugPending
-	frames     map[int]bool
-	versions   map[string]int
+	exitCode           *int
+	diagnostic         string
+	pending            map[int]debugPending
+	frames             map[int]bool
+	versions           map[string]int
+	initialBreakpoints []string
 }
 
 type debugPending struct {
@@ -123,7 +127,10 @@ func (s *debugSession) prepare() error {
 		return err
 	}
 	s.root = root
-	if err := verifySource(filepath.Join(root, rel), s.saved); err != nil {
+	// Keep the program inside the exact workspace passed to DAP, including
+	// when Vim opened that workspace through a directory symlink.
+	s.program = filepath.Join(root, rel)
+	if err := verifySource(s.program, s.saved); err != nil {
 		return err
 	}
 	_, catalog, err := s.manager.discover(in.Config, false)
@@ -131,21 +138,24 @@ func (s *debugSession) prepare() error {
 		return err
 	}
 	s.config = *s.manager.applied
-	s.name = in.Runtime
-	if s.name == "" {
-		s.name = catalog.Default
+	descriptor, err := catalog.selected(in.Runtime)
+	if err != nil {
+		return err
 	}
-	for _, entry := range catalog.Entries {
-		if entry.Name == s.name {
-			s.provider = entry.Provider
-			break
+	s.name, s.provider = descriptor.Name, descriptor.Provider
+	s.directory, err = runtimeDirectory(root, in.WorkingDirectory, s.provider)
+	if err != nil {
+		return err
+	}
+	s.manager.mu.Lock()
+	defer s.manager.mu.Unlock()
+	for _, sibling := range s.manager.debug {
+		if sibling != s && sibling.sourcePath != "" && samePath(sibling.sourcePath, path) {
+			return errors.New("this Ferret file already has an active debug session")
 		}
 	}
-	if s.provider == "" {
-		return fmt.Errorf("selected runtime %q is unavailable; choose an entry with :FerretRuntimes", s.name)
-	}
-	s.directory, err = runtimeDirectory(root, in.WorkingDirectory, s.provider)
-	return err
+	s.sourcePath = path
+	return nil
 }
 
 func (m *runtime) debugCommand(r request) {
@@ -181,7 +191,7 @@ func (s *debugSession) publish(event string, data any) {
 
 func (s *debugSession) change(state string) {
 	s.state = state
-	s.publish("state", map[string]any{"state": state, "generation": s.generation, "runtime": s.name, "provider": s.provider})
+	s.publish("state", map[string]any{"state": state, "workspace": s.root, "generation": s.generation, "runtime": s.name, "provider": s.provider})
 }
 
 func (s *debugSession) issue(command string, args any, p debugPending) (int, error) {
@@ -218,7 +228,8 @@ func (s *debugSession) serve() error {
 	if err != nil {
 		return err
 	}
-	timer := time.NewTimer(acquireTimeout)
+	launchDeadline := time.Now().Add(acquireTimeout)
+	timer := time.NewTimer(time.Until(launchDeadline))
 	defer timer.Stop()
 	var deadline <-chan time.Time = timer.C
 	shutdown := s.ctx.Done()
@@ -228,6 +239,11 @@ func (s *debugSession) serve() error {
 		var responseDeadline <-chan time.Time
 		var earliest time.Time
 		for _, p := range s.pending {
+			// The shutdown timer owns the rollback deadline, including any
+			// outstanding launch response and the disconnect acknowledgment.
+			if s.disconnecting {
+				break
+			}
 			if earliest.IsZero() || p.deadline.Before(earliest) {
 				earliest = p.deadline
 			}
@@ -250,11 +266,25 @@ func (s *debugSession) serve() error {
 			if err := s.invalidate(); err != nil {
 				return err
 			}
-			_, err = s.issue("terminate", map[string]any{}, debugPending{})
+			grace := controlTimeout
+			if s.armed {
+				_, err = s.issue("terminate", map[string]any{}, debugPending{})
+			} else {
+				// Unpublished launches have no terminated event. The disconnect
+				// acknowledgment follows rollback and releases the adapter.
+				// Wire allocations can settle up to the existing launch deadline.
+				// The control budget then covers rollback and acknowledgment.
+				grace += max(time.Duration(0), time.Until(launchDeadline))
+				s.disconnecting = true
+				_, err = s.issue("disconnect", map[string]bool{"terminateDebuggee": true}, debugPending{complete: func(_ json.RawMessage, err error) error {
+					s.ended = err == nil
+					return err
+				}})
+			}
 			if err != nil {
 				return err
 			}
-			timer.Reset(controlTimeout)
+			timer.Reset(grace)
 			deadline = timer.C
 		case cmd := <-s.commands:
 			if err := s.command(cmd); err != nil {

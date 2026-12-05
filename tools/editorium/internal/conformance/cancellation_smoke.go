@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // InstalledWireSmoke gives an installed-editor check a real, controlled
-// Wire application. The marker is published only after its query entered.
+// Wire application. Fixture markers synchronize startup rollback and Run cancellation.
 func InstalledWireSmoke(ctx context.Context, binary, directory, token string, run func(string, string) error) (err error) {
 	log, err := os.Create(filepath.Join(directory, "wire-installed.log"))
 	if err != nil {
@@ -28,9 +29,27 @@ func InstalledWireSmoke(ctx context.Context, binary, directory, token string, ru
 	marker := filepath.Join(directory, "wire-entered")
 	wait, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if err := f.control("arm", "compile"); err != nil {
+		return err
+	}
+	if _, err := f.wait(ctx, "armed", 0, "compile"); err != nil {
+		return err
+	}
 	entered := make(chan error, 1)
 	go func() {
-		_, err := f.wait(wait, "entered", 0, token)
+		_, err := f.wait(wait, "held", 0, "compile")
+		if err == nil {
+			err = os.WriteFile(marker+".compile", nil, 0o600)
+		}
+		if err == nil {
+			err = waitInstalledStop(wait, marker+".stop")
+		}
+		if err == nil {
+			err = f.control("release", "compile")
+		}
+		if err == nil {
+			_, err = f.wait(wait, "entered", 0, token)
+		}
 		if err == nil {
 			err = os.WriteFile(marker, nil, 0o600)
 		}
@@ -48,21 +67,32 @@ func InstalledWireSmoke(ctx context.Context, binary, directory, token string, ru
 	}
 	// All installed sessions have finished before Vim exits. Check every binding,
 	// including the one acquired by the rejected program.
-	expected := map[string]bool{"installed wire.fql": false, "debug smoke.fql": true,
-		"debug-first.fql": true, "debug-second.fql": true, "invalid debug.fql": false}
-	bindings := make(map[uint64]bool)
-	for _, event := range f.events.snapshot() {
-		if event.Event != "compile" {
-			continue
+	sources := []struct {
+		name         string
+		startedDebug bool
+	}{
+		{"startup debug.fql", false},
+		{"installed wire.fql", false},
+		{"debug smoke.fql", true},
+		{"debug-first.fql", true},
+		{"debug-second.fql", true},
+		{"invalid debug.fql", false},
+	}
+	bindings := make(map[uint64]string)
+	started := make(map[uint64]bool)
+	for _, source := range sources {
+		event, err := f.events.after(ctx, 0, "compile "+source.name, func(e wireEvent) bool {
+			return e.Event == "compile" && filepath.Base(e.Token) == source.name
+		})
+		if err != nil {
+			return err
 		}
-		source := filepath.Base(event.Token)
-		debug, ok := expected[source]
-		if !ok || event.ID == 0 || bindings[event.ID] {
-			return fmt.Errorf("unexpected installed Wire compile %q on binding %d", source, event.ID)
+		if event.ID == 0 || bindings[event.ID] != "" {
+			return fmt.Errorf("invalid or reused Wire binding %d for %s", event.ID, source.name)
 		}
-		delete(expected, source)
-		bindings[event.ID] = true
-		if debug {
+		bindings[event.ID] = source.name
+		started[event.ID] = source.startedDebug
+		if source.startedDebug {
 			if _, err := f.wait(ctx, "debugStart", event.ID, ""); err != nil {
 				return err
 			}
@@ -71,11 +101,11 @@ func InstalledWireSmoke(ctx context.Context, binary, directory, token string, ru
 			return err
 		}
 	}
-	if len(expected) != 0 {
-		return fmt.Errorf("missing installed Wire compiles: %v", expected)
-	}
 	for _, event := range f.events.snapshot() {
-		if event.Event == "connected" && !bindings[event.ID] {
+		if event.Event == "debugStart" && !started[event.ID] {
+			return fmt.Errorf("unexpected debug start on installed Wire connection %d", event.ID)
+		}
+		if event.Event == "connected" && bindings[event.ID] == "" {
 			return fmt.Errorf("unaccounted installed Wire connection %d", event.ID)
 		}
 	}
@@ -84,5 +114,23 @@ func InstalledWireSmoke(ctx context.Context, binary, directory, token string, ru
 		return fmt.Errorf("installed editor stopped the independent Wire application: %v", f.child.err)
 	default:
 		return nil
+	}
+}
+
+// The pinned Wire client settles remote allocations before closing a binding.
+// The editor publishes this marker after its bridge accepts Stop. Only then
+// let compilation finish, as in the shared Run startup-cancellation contract.
+func waitInstalledStop(ctx context.Context, path string) error {
+	ticks := time.NewTicker(10 * time.Millisecond)
+	defer ticks.Stop()
+	for {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticks.C:
+		}
 	}
 }

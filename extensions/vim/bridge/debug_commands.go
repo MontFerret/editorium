@@ -27,9 +27,9 @@ func (s *debugSession) expireRequests(now time.Time) error {
 	return nil
 }
 
-func (s *debugSession) cancelReads(view string) error {
+func (s *debugSession) cancelReads(view string, ticket int) error {
 	for seq, p := range s.pending {
-		if p.generation == 0 || view != "" && p.operation.View != view {
+		if p.generation == 0 || view != "" && p.operation.View != view || ticket != 0 && p.reply != ticket {
 			continue
 		}
 		if p.command == "variables" {
@@ -48,7 +48,7 @@ func (s *debugSession) cancelReads(view string) error {
 func (s *debugSession) invalidate() error {
 	s.frame = 0
 	s.frames = nil
-	return s.cancelReads("")
+	return s.cancelReads("", 0)
 }
 
 func (s *debugSession) command(c debugCommand) error {
@@ -66,11 +66,14 @@ func (s *debugSession) command(c debugCommand) error {
 				return err
 			}
 		}
-	case "cancelView":
+	case "cancelView", "cancelRead":
 		if c.View == "" {
 			return errors.New("missing inspection view")
 		}
-		if err := s.cancelReads(c.View); err != nil {
+		if c.Action == "cancelRead" && c.Target <= 0 {
+			return errors.New("missing inspection request")
+		}
+		if err := s.cancelReads(c.View, c.Target); err != nil {
 			return err
 		}
 	case "continue", "next", "stepIn", "stepOut", "pause":
@@ -82,7 +85,7 @@ func (s *debugSession) command(c debugCommand) error {
 			return fmt.Errorf("%s unavailable while debugger is %s or processing a control", c.Action, s.state)
 		}
 		if required == "suspended" {
-			if err := s.cancelReads(""); err != nil {
+			if err := s.cancelReads("", 0); err != nil {
 				return err
 			}
 		}
@@ -132,7 +135,7 @@ func (s *debugSession) inspect(c debugCommand) error {
 		if !s.frames[c.Target] {
 			return errors.New("frame is unavailable at this suspension")
 		}
-		if err := s.cancelReads(""); err != nil {
+		if err := s.cancelReads("", 0); err != nil {
 			return err
 		}
 		s.frame = c.Target
@@ -144,9 +147,10 @@ func (s *debugSession) inspect(c debugCommand) error {
 		}
 		args = map[string]int{"threadId": s.thread, "startFrame": c.Start, "levels": 100}
 		p.complete = func(raw json.RawMessage, err error) error {
-			if err == nil {
-				_, err = s.rememberFrames(raw)
+			if err != nil {
+				return nil
 			}
+			_, err = s.rememberFrames(raw)
 			return err
 		}
 	case "scopes":

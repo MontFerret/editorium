@@ -14,12 +14,15 @@ endfunction
 function! s:Current() abort
   let id = get(b:, 'ferret_debug_id', get(s:latest, bufnr(), 0))
   if has_key(s:sessions, id) | return s:sessions[id] | endif
+  if &l:filetype ==# 'ferret' || exists('b:ferret_output_source')
+    throw 'Choose the Ferret source or debugger view for a session'
+  endif
   let live = filter(values(s:sessions), {_, r -> empty(r.terminal)})
   if len(live) != 1 | throw 'Choose the Ferret source or debugger view for a session' | endif
   return live[0]
 endfunction
 
-function! s:Report(result, error) abort
+function! ferret#debug#report(result, error) abort
   if !empty(a:error) && a:error !~# 'inspection expired'
     echohl ErrorMsg | echomsg 'Ferret: ' . a:error | echohl None
   endif
@@ -57,8 +60,7 @@ function! ferret#debug#launch(save) abort
   let id = ferret#rpc#next()
   let source = bufnr()
   let path = ferret#breakpoint#path(params.path)
-  let root = empty(params.workspace) ? (stridx(path, fnamemodify(params.cwd, ':p')) == 0 ? params.cwd : fnamemodify(path, ':h')) : params.workspace
-  let r = {'id': id, 'source': source, 'path': path, 'root': ferret#breakpoint#path(root), 'bridge': bridge,
+  let r = {'id': id, 'source': source, 'path': path, 'root': '', 'bridge': bridge,
         \ 'digest': sha256(ferret#text#source(source)), 'tick': b:changedtick, 'window': win_getid(), 'state': 'starting', 'generation': 0, 'frame': 0,
         \ 'stack': [], 'bindings': {}, 'views': {}, 'output': [], 'terminal': {}, 'runtime': '', 'provider': '',
         \ 'trees': {}, 'pid': 0, 'stop': {}, 'mismatch': 0}
@@ -80,14 +82,14 @@ endfunction
 function! ferret#debug#control(action) abort
   let r = s:Current()
   if !empty(r.terminal) | throw 'Debug session has ended. Start another with :FerretDebug' | endif
-  call ferret#debug#send(r, a:action, {}, function('s:Report'))
+  call ferret#debug#send(r, a:action, {}, function('ferret#debug#report'))
 endfunction
 
 function! ferret#debug#breakpoints(path) abort
   let lines = get(ferret#breakpoint#definitions(), a:path, [])
   for r in values(s:sessions)
-    if empty(r.terminal)
-      call ferret#debug#send(r, 'breakpoints', {'path': a:path, 'lines': lines}, function('s:Report'))
+    if empty(r.terminal) && !(r.path ==# a:path && r.mismatch)
+      call ferret#debug#send(r, 'breakpoints', {'path': a:path, 'lines': lines}, function('ferret#debug#report'))
     endif
   endfor
 endfunction
@@ -110,7 +112,7 @@ function! s:End(r, terminal) abort
     if !empty(remaining)
       let active = sort(remaining, {left,right -> right.id-left.id})[0]
       let s:latest[a:r.source] = active.id
-      call ferret#breakpoint#confirm(active.path, get(active.bindings, active.path, {}))
+      call ferret#breakpoint#confirm(active.path, active.mismatch ? {} : get(active.bindings, active.path, {}))
     else
       call ferret#breakpoint#confirm(a:r.path, {})
     endif
@@ -127,7 +129,9 @@ function! ferret#debug#event(packet) abort
   if event ==# 'debug.state'
     call s:Invalidate(r)
     let r.state = data.state
+    if data.state ==# 'running' || data.state ==# 'suspended' | let r.launched = 1 | endif
     let r.generation = data.generation
+    let r.root = ferret#breakpoint#path(data.workspace)
     let r.runtime = data.runtime
     let r.provider = data.provider
   elseif event ==# 'debug.adapter'
@@ -138,7 +142,9 @@ function! ferret#debug#event(packet) abort
       let bound[data.requested[i]] = data.bindings[i]
     endfor
     let r.bindings[data.path] = bound
-    if data.path ==# r.path | call ferret#breakpoint#confirm(data.path, bound) | endif
+    if data.path ==# r.path && get(s:latest,r.source,0) == r.id
+      call ferret#breakpoint#confirm(data.path, r.mismatch ? {} : bound)
+    endif
   elseif event ==# 'debug.stopped'
     if data.generation != r.generation | return | endif
     let r.stack = data.stack.stackFrames
@@ -207,7 +213,15 @@ function! ferret#debug#changed(buffer) abort
   for r in values(s:sessions)
     if r.source == a:buffer && empty(r.terminal) && getbufvar(a:buffer, 'changedtick') != r.tick
       let r.tick = getbufvar(a:buffer, 'changedtick')
+      let was_changed = r.mismatch
       let r.mismatch = sha256(ferret#text#source(a:buffer)) !=# r.digest
+      call ferret#breakpoint#capture(r.source)
+      if was_changed && !r.mismatch
+        call ferret#debug#breakpoints(r.path)
+      endif
+      if get(s:latest,r.source,0) == r.id
+        call ferret#breakpoint#confirm(r.path, r.mismatch ? {} : get(r.bindings,r.path,{}))
+      endif
       if r.mismatch
         let r.notice = 'Source changed since launch'
         call sign_unplace('FerretDebug' . r.id)
@@ -222,9 +236,13 @@ endfunction
 function! ferret#debug#close_source(buffer) abort
   for r in values(s:sessions)
     if r.source == a:buffer && empty(r.terminal)
-      call ferret#debug#send(r, 'stop', {}, function('s:Report'))
+      call ferret#debug#send(r, 'stop', {}, function('ferret#debug#report'))
     endif
   endfor
+endfunction
+
+function! ferret#debug#starting() abort
+  return !empty(filter(values(s:sessions), {_, r -> r.state ==# 'starting' || (r.state ==# 'terminating' && !get(r,'launched',0))}))
 endfunction
 
 function! ferret#debug#disconnected(message) abort
@@ -243,7 +261,9 @@ function! s:Open(r, view) abort
   let a:r.views[a:view] = bufnr()
   nnoremap <silent><buffer> <CR> <Cmd>call ferret#debug#activate()<CR>
   nnoremap <silent><buffer> q <Cmd>close<CR>
-  nnoremap <silent><buffer> d <Cmd>call ferret#debug#unwatch()<CR>
+  if a:view ==# 'watches'
+    nnoremap <silent><buffer> d <Cmd>call ferret#debug#unwatch()<CR>
+  endif
 endfunction
 
 function! ferret#debug#dismiss(buffer) abort
@@ -253,7 +273,7 @@ function! ferret#debug#dismiss(buffer) abort
   call remove(r.views, view)
   if has_key(r.trees, view) | call remove(r.trees, view) | endif
   if empty(r.terminal) && ferret#rpc#running()
-    call ferret#debug#send(r, 'cancelView', {'view': view}, function('s:Report'))
+    call ferret#debug#send(r, 'cancelView', {'view': view}, function('ferret#debug#report'))
   endif
 endfunction
 
@@ -268,6 +288,9 @@ function! ferret#debug#view(view) abort
 endfunction
 
 function! ferret#debug#output(run_id) abort
+  if exists('b:ferret_output_source') || (a:run_id > 0 && !has_key(s:latest, bufnr()) && !exists('b:ferret_debug_id'))
+    return 0
+  endif
   try | let r = s:Current() | catch | return 0 | endtry
   if a:run_id > r.id && !exists('b:ferret_debug_id') | return 0 | endif
   call s:Open(r, 'output')
@@ -281,6 +304,9 @@ function! s:Refresh(r) abort
 endfunction
 
 function! s:WatchValues(r) abort
+  if has_key(a:r.trees, 'watches')
+    call ferret#debug#send(a:r, 'cancelView', {'view':'watches'}, function('ferret#debug#report'))
+  endif
   let a:r.trees.watches = []
   for expression in get(s:Watches(), a:r.root, [])
     call ferret#tree#evaluate(a:r, 'watches', expression)
@@ -289,6 +315,7 @@ endfunction
 
 function! ferret#debug#watch(expression) abort
   let r = s:Current()
+  if empty(r.root) | throw 'Wait for the debugger to acquire the workspace' | endif
   let watches = s:Watches()
   if !has_key(watches, r.root) | let watches[r.root] = [] | endif
   if index(watches[r.root], a:expression)<0 | call add(watches[r.root], a:expression) | endif
@@ -306,7 +333,9 @@ function! ferret#debug#unwatch() abort
   let watches = s:Watches()
   call filter(watches[r.root], {_, expr -> expr !=# row.expression})
   let g:FERRET_WATCHES = json_encode(watches)
-  call s:WatchValues(r)
+  if r.frame
+    call s:WatchValues(r)
+  endif
   call ferret#debug#render(r)
 endfunction
 
@@ -314,6 +343,9 @@ function! ferret#debug#evaluate(expression) abort
   let r = s:Current()
   if !r.frame | throw 'Evaluate requires a suspended frame' | endif
   call s:Open(r, 'evaluate')
+  if has_key(r.trees,'evaluate')
+    call ferret#debug#send(r, 'cancelView', {'view':'evaluate'}, function('ferret#debug#report'))
+  endif
   let r.trees.evaluate = []
   call ferret#tree#evaluate(r, 'evaluate', a:expression)
 endfunction
@@ -334,6 +366,10 @@ function! ferret#debug#render(r) abort
     elseif view ==# 'output'
       for text in a:r.output | call add(rows, {'label': text}) | endfor
       if !empty(get(a:r.terminal,'diagnostic','')) | call add(rows, {'label': a:r.terminal.diagnostic}) | endif
+    elseif view ==# 'watches' && !a:r.frame
+      for expr in get(s:Watches(),a:r.root,[])
+        call add(rows, {'label':expr, 'expression':expr})
+      endfor
     else
       call ferret#tree#flatten(rows, get(a:r.trees, view, []), 0)
     endif
@@ -359,7 +395,7 @@ function! ferret#debug#activate() abort
 endfunction
 
 function! s:Frames(r, generation, offset, result, error) abort
-  if !empty(a:error) | call s:Report({},a:error) | return | endif
+  if !empty(a:error) | call ferret#debug#report({},a:error) | return | endif
   if a:r.generation!=a:generation || !a:r.frame | return | endif
   let a:r.stack = a:result.stackFrames
   let a:r.stack_start = a:offset
@@ -367,7 +403,7 @@ function! s:Frames(r, generation, offset, result, error) abort
 endfunction
 
 function! s:Selected(r, generation, frame, result, error) abort
-  if !empty(a:error) | call s:Report({},a:error) | return | endif
+  if !empty(a:error) | call ferret#debug#report({},a:error) | return | endif
   if a:r.generation!=a:generation || a:r.state!=#'suspended' | return | endif
   let a:r.frame = a:result.frame
   let a:r.trees = {}

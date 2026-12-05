@@ -28,7 +28,10 @@ daemon. [Upstream attachment request](https://github.com/MontFerret/ferretd/issu
 The session actor serializes DAP messages and editor commands. Starting,
 running, suspended and terminating states derive from the handshake, adapter
 events and explicit Stop. Process exit, target exit, diagnostics and forced
-cleanup determine the terminal receipt. Each child is closed and reaped.
+cleanup determine the terminal receipt. A Stop during startup sends disconnect and waits for rollback acknowledgment.
+The pinned Wire client settles an allocation already in flight before closing
+its binding. After publication, Stop uses terminate and awaits termination.
+Each child is closed and reaped.
 Reload waits for active work. Buffer deletion, bridge shutdown and Vim exit
 request cleanup for the affected owned sessions.
 

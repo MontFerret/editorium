@@ -557,6 +557,9 @@ func debugCancelPage(s *debugSession) error {
 	s.open("debugger/stale.fql")
 	s.breakpoint(1)
 	s.launch(nil, 1, 1, true)
+	if s.err != nil {
+		return s.err
+	}
 	op := runtimeSession{executionSession: executionSession{ctx: s.ctx, bridge: s.bridge, phase: s.phase, host: s.app.fixture}}
 	for _, action := range []string{"dismiss", "step", "stop"} {
 		if action != "dismiss" {

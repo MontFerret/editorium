@@ -81,7 +81,11 @@ function! ferret#breakpoint#toggle() abort
   let rows = get(s:points, path, [])
   let previous = len(rows)
   call filter(rows, {_, r -> r.line != line('.')})
-  if previous == len(rows) | call s:Add(path, line('.'), 1) | endif
+  if previous == len(rows)
+    call s:Add(path, line('.'), 1)
+  elseif empty(rows)
+    call remove(s:points, path)
+  endif
   call s:Changed(path)
 endfunction
 
@@ -97,7 +101,8 @@ function! ferret#breakpoint#definitions() abort
   call s:Load()
   let result = {}
   for [path, rows] in items(s:points)
-    let result[path] = map(filter(deepcopy(rows), {_, r -> r.enabled}), {_, r -> r.line})
+    let lines = map(filter(deepcopy(rows), {_, r -> r.enabled}), {_, r -> r.line})
+    if !empty(lines) | let result[path] = lines | endif
   endfor
   return result
 endfunction
@@ -119,10 +124,20 @@ function! ferret#breakpoint#list() abort
   endfor
   call setloclist(0, [], ' ', {'title': 'Ferret breakpoints', 'items': rows})
   lopen
-  nnoremap <silent><buffer> t <Cmd>call ferret#breakpoint#enable()<CR>
+  if empty(maparg('t', 'n'))
+    nnoremap <silent><buffer> t <Cmd>call ferret#breakpoint#enable()<CR>
+    autocmd ferret_debug BufWinLeave <buffer> ++once call ferret#breakpoint#unmap()
+  endif
+endfunction
+
+function! ferret#breakpoint#unmap() abort
+  if maparg('t','n') ==# '<Cmd>call ferret#breakpoint#enable()<CR>'
+    silent! nunmap <buffer> t
+  endif
 endfunction
 
 function! ferret#breakpoint#enable() abort
+  if getloclist(0, {'title': 0}).title !=# 'Ferret breakpoints' | return | endif
   let entry = get(getloclist(0), line('.')-1, {})
   if empty(entry) | return | endif
   let path = ferret#breakpoint#path(bufname(entry.bufnr))

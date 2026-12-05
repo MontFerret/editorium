@@ -7,6 +7,20 @@ function! s:Position(f) abort
   return {'path':a:f.source.path,'line':a:f.line-1,'column':a:f.column-1}
 endfunction
 
+function! s:Cursor(r, instruction) abort
+  let window = win_id2win(a:r.window)
+  if window == 0 | throw 'Debugger source window is missing' | endif
+  let buffer = winbufnr(window)
+  let pos = getcurpos(a:r.window)
+  if a:instruction
+    let signs = sign_getplaced(buffer, {'group': 'FerretDebug' . a:r.id})[0].signs
+    if len(signs) != 1 || signs[0].lnum != pos[1] || signs[0].name !=# 'FerretDebugPosition'
+      throw 'Suspended source cursor and execution sign disagree: ' . string(signs) . ' / ' . string(pos)
+    endif
+  endif
+  return extend(FerretVimPoint(buffer, pos[1], pos[2]), {'path': getbufinfo(buffer)[0].name})
+endfunction
+
 function! FerretVimDebugDrain(Emit) abort
   for [key, item] in items(s:sessions)
     let r=item.session
@@ -19,7 +33,7 @@ function! FerretVimDebugDrain(Emit) abort
         endfor
       endfor
       call a:Emit('stopped',key,{'frame':string(r.frame),'generation':r.generation,'reason':r.stop.reason,
-            \ 'verified':verified ? v:true : v:false,'position':s:Position(r.stack[0])})
+            \ 'verified':verified ? v:true : v:false,'position':s:Cursor(r,1)})
     endif
     if !empty(r.terminal) && !item.closed
       let item.closed=1
@@ -169,8 +183,7 @@ function! FerretVimDebugDrive(method,p,Emit) abort
         call cursor(i+1,1)
         execute "normal \<CR>"
         call FerretVimDebugWait({-> r.frame==f.id},'frame selection')
-        let pos=getcurpos(r.window)
-        return {'frame':string(r.frame),'position':{'path':bufname(winbufnr(win_id2win(r.window))),'line':pos[1]-1}}
+        return {'frame':string(r.frame),'position':s:Cursor(r,0)}
       endif
     endfor
     return frames

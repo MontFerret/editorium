@@ -63,15 +63,24 @@ function! ferret#tree#flatten(rows, nodes, depth) abort
   endfor
 endfunction
 
+function! s:Discard(r, view, node) abort
+  let a:node.epoch += 1
+  if a:node.loading
+    call ferret#debug#send(a:r, 'cancelRead', {'view':a:view, 'target':a:node.ticket}, function('ferret#debug#report'))
+  endif
+  for child in a:node.children
+    call s:Discard(a:r, a:view, child)
+  endfor
+  let a:node.loading = 0
+  let a:node.children = []
+endfunction
+
 function! ferret#tree#activate(r, view, row) abort
   let node = a:row.node
   if get(node.raw,'variablesReference',0)<=0 | return | endif
   if node.open && !has_key(a:row,'page')
-    let node.epoch+=1
-    let node.open=0
-    let node.loading=0
-    let node.children=[]
-    call ferret#debug#send(a:r,'cancelView',{'view':a:view}, {v,e -> 0})
+    call s:Discard(a:r, a:view, node)
+    let node.open = 0
     call ferret#debug#render(a:r)
     return
   endif
@@ -84,9 +93,9 @@ function! ferret#tree#activate(r, view, row) abort
   let start = get(a:row,'page',0)
   let limit = total<0 ? 100 : min([100,total-start])
   if limit<=0 | return | endif
+  call s:Discard(a:r, a:view, node)
   let node.open=1
   let node.loading=1
-  let node.epoch+=1
   let node.offset=start
   let node.error=''
   let node.children=[]

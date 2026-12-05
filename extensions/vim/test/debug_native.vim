@@ -56,6 +56,25 @@ function! s:DebugAdmission() abort
   call FerretVimDebugWait({-> !empty(r.terminal)}, 'save and debug')
   call assert_equal('completed',r.state,string(r.terminal))
   call assert_equal(['RETURN 2'],readfile('debug admission.fql'))
+  call mkdir('real-debug-root')
+  call writefile(['RETURN 42'], 'real-debug-root/main.fql')
+  if has('win32')
+    call system('cmd /c mklink /J linked-debug-root real-debug-root')
+  else
+    call system('ln -s real-debug-root linked-debug-root')
+  endif
+  call assert_equal(0,v:shell_error,'create linked workspace')
+  let previous = copy(g:ferret)
+  try
+    let g:ferret.workspace_root = fnamemodify('linked-debug-root', ':p')
+    edit linked-debug-root/main.fql
+    let linked = ferret#debug#session(ferret#debug#launch(0))
+    call FerretVimDebugWait({-> !empty(linked.terminal)}, 'debug through linked workspace')
+    call assert_equal('completed',linked.state,string(linked.terminal))
+    call assert_match('42',join(linked.output))
+  finally
+    let g:ferret = previous
+  endtry
 endfunction
 
 function! FerretVimDebugCases() abort
@@ -101,6 +120,10 @@ function! s:DebugPauseAndPresentation() abort
   let r = ferret#debug#session(ferret#debug#launch(0))
   call FerretVimDebugWait({-> !empty(r.stop)}, 'first loop breakpoint')
   call assert_equal(3, line('.'))
+  let duplicate = ferret#debug#session(ferret#debug#launch(0))
+  call FerretVimDebugWait({-> !empty(duplicate.terminal)}, 'duplicate source rejected')
+  call assert_match('active debug session',duplicate.terminal.diagnostic)
+  call assert_equal(0,duplicate.pid)
   call assert_equal([], FerretVimLanguage('diagnostics', {}, source).diagnostics)
   FerretWatch i
   call FerretVimDebugWait({-> !empty(filter(getline(1,'$'),{_,v -> v =~# '= 1$'}))}, 'loop watch')

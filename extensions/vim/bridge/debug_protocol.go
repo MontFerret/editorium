@@ -24,10 +24,10 @@ func (s *debugSession) launch(body json.RawMessage, err error) error {
 	if err := verifyConfiguration(s.config); err != nil {
 		return err
 	}
-	if err := verifySource(s.input.Path, s.saved); err != nil {
+	if err := verifySource(s.program, s.saved); err != nil {
 		return err
 	}
-	args := map[string]any{"program": s.input.Path, "cwd": s.root, "runtimeName": s.name, "parameters": s.input.Bindings, "stopOnEntry": s.input.StopOnEntry}
+	args := map[string]any{"program": s.program, "cwd": s.root, "runtimeName": s.name, "parameters": s.input.Bindings, "stopOnEntry": s.input.StopOnEntry}
 	if s.directory != "" {
 		args["workingDirectory"] = s.directory
 	}
@@ -58,22 +58,18 @@ func (s *debugSession) synchronize() error {
 		return nil
 	}
 	s.initialized = true
-	if err := verifySource(s.input.Path, s.saved); err != nil {
+	if err := verifySource(s.program, s.saved); err != nil {
 		return err
 	}
 	if err := verifyConfiguration(s.config); err != nil {
 		return err
 	}
-	paths := make([]string, 0, len(s.input.Breakpoints))
-	for path := range s.input.Breakpoints {
-		paths = append(paths, path)
-	}
-	sort.Strings(paths)
-	for _, path := range paths {
-		if err := s.replace(path, s.input.Breakpoints[path]); err != nil {
-			return err
+	for path, lines := range s.input.Breakpoints {
+		if len(lines) != 0 {
+			s.initialBreakpoints = append(s.initialBreakpoints, path)
 		}
 	}
+	sort.Strings(s.initialBreakpoints)
 	return s.configurationDone()
 }
 
@@ -81,7 +77,16 @@ func (s *debugSession) configurationDone() error {
 	if s.configured || s.syncPending != 0 || s.stoppedByUser {
 		return nil
 	}
-	if err := verifySource(s.input.Path, s.saved); err != nil {
+	// Sequence initial replacements on their acknowledgments. A workspace may
+	// have more sources than the bounded transport queue can hold at once.
+	for len(s.initialBreakpoints) > 0 {
+		path := s.initialBreakpoints[0]
+		s.initialBreakpoints = s.initialBreakpoints[1:]
+		if s.versions[path] == 0 && len(s.input.Breakpoints[path]) != 0 {
+			return s.replace(path, s.input.Breakpoints[path])
+		}
+	}
+	if err := verifySource(s.program, s.saved); err != nil {
 		return err
 	}
 	if err := verifyConfiguration(s.config); err != nil {
@@ -144,7 +149,10 @@ func (s *debugSession) receive(packet dapPacket) error {
 		if p.reply != 0 {
 			s.manager.out.reply(p.reply, packet.Body, failure)
 		}
-		if s.stoppedByUser && packet.Command != "terminate" {
+		if s.stoppedByUser && packet.Command != "terminate" && packet.Command != "disconnect" {
+			if packet.Command == "launch" && failure != nil {
+				s.diagnostic = boundedText(failure.Error(), 4096)
+			}
 			return nil
 		}
 		if p.complete != nil {
@@ -183,7 +191,7 @@ func (s *debugSession) receive(packet dapPacket) error {
 			}
 			s.exitCode = event.ExitCode
 		case "terminated":
-			s.ended = true
+			s.ended = !s.disconnecting
 		}
 	}
 	return nil

@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -75,5 +78,42 @@ func TestDebugPageDeadlineCancelsOnlyExpiredRead(t *testing.T) {
 	}
 	if cancel.Command != "cancel" || cancel.Arguments.RequestID != 1 || s.pending[2].reply != 9 || !strings.Contains(log.String(), "timed out waiting for variables") {
 		t.Fatalf("incorrect timeout: %+v, %s", cancel, log.String())
+	}
+}
+
+func TestDebugStartupPacesBreakpointReplacement(t *testing.T) {
+	var log bytes.Buffer
+	program := filepath.Join(t.TempDir(), "main.fql")
+	if err := os.WriteFile(program, []byte("RETURN 42"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := fingerprint(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &debugSession{
+		manager: newRuntime(&output{w: &log}), program: program, saved: saved,
+		transport: &debugTransport{writes: make(chan []byte, 1)},
+		pending:   make(map[int]debugPending), versions: make(map[string]int),
+		input: debugInput{Breakpoints: map[string][]int{"empty.fql": {}}},
+	}
+	defer s.manager.cancel()
+	for i := 0; i < 100; i++ {
+		s.input.Breakpoints[fmt.Sprintf("file-%03d.fql", i)] = []int{3}
+	}
+	if err := s.synchronize(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		if len(s.pending) != 1 || s.pending[s.sequence].command != "setBreakpoints" {
+			t.Fatalf("expected a single pending breakpoint update, got %+v", s.pending)
+		}
+		<-s.transport.writes
+		if err := s.receive(dapPacket{Type: "response", RequestSeq: s.sequence, Command: "setBreakpoints", Success: true, Body: json.RawMessage(`{"breakpoints":[{"verified":false}]}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.pending[s.sequence].command != "configurationDone" || !s.configured {
+		t.Fatalf("did not finish configuring the adapter: %+v", s.pending)
 	}
 }

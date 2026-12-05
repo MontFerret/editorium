@@ -251,7 +251,7 @@ func testInstalledVim(ctx context.Context, root, directory string, files map[str
 	}
 	expectedChecks := []string{"static"}
 	if metadata.Target != "" {
-		expectedChecks = []string{"cleanup", "failed-debug", "language", "language-cleanup", "local-debug", "local-run", "static", "wire-cancel", "wire-debug"}
+		expectedChecks = []string{"cleanup", "debug-startup-cancel", "failed-debug", "language", "language-cleanup", "local-debug", "local-run", "static", "wire-cancel", "wire-debug"}
 	}
 	if !slices.Equal(slices.Sorted(slices.Values(result.Checks)), expectedChecks) {
 		err = errors.Join(err, fmt.Errorf("installed Vim checks incomplete: %v", result.Checks))
