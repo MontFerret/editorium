@@ -90,6 +90,9 @@ func main() {
 		err = languageFixture(os.Stdin, os.Stdout)
 	} else {
 		err = serve(ctx)
+		if err == nil && filepath.Base(os.Args[len(os.Args)-1]) == "retire-warning.json" {
+			err = errors.New("fixture could not release previous Wire runtime")
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

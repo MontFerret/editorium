@@ -27,7 +27,11 @@ dependencies {
     implementation("io.grpc:grpc-protobuf")
     implementation("io.grpc:grpc-stub")
     implementation("com.google.protobuf:protobuf-java:4.36.1")
-    implementation("org.eclipse.lsp4j:org.eclipse.lsp4j.debug:0.24.0")
+    // Use the Gson version already shipped with grpc-core on both classpaths.
+    implementation("com.google.code.gson:gson:2.14.0")
+    implementation("org.eclipse.lsp4j:org.eclipse.lsp4j.debug:0.24.0") {
+        exclude(group = "com.google.code.gson", module = "gson")
+    }
 
     testImplementation("junit:junit:4.13.2")
 

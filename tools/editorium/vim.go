@@ -222,7 +222,7 @@ func reportVimNative(reports string, result vimNativeResult, runtimeTests bool) 
 	if runtimeTests {
 		for _, name := range []string{"Commands", "SaveAndRun", "WriteModifiedAgain", "FailuresAndRecovery",
 			"CancellationAndReload", "Configuration", "BufferDeletion", "OutputCancellation",
-			"IntegerBindings", "SavedRevision", "Shutdown", "LanguageDiagnostics", "LanguageInteractions",
+			"IntegerBindings", "SavedRevision", "ReloadAfterDaemonExit", "Shutdown", "LanguageDiagnostics", "LanguageInteractions",
 			"LanguagePositions", "LanguageInputOutline", "LanguageWatchdog", "LanguageStaleness", "LanguageDependencies", "LanguageExecution"} {
 			expected[name] = true
 		}

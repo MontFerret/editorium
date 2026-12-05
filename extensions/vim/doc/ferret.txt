@@ -81,6 +81,8 @@ COMMANDS                                                 *ferret-commands*
                                                          *:FerretReload*
 :FerretReload        Apply changed runtime configuration and discover the
                     catalog. Wait for active runs to finish first.
+                    If the previous daemon exits with a cleanup warning,
+                    Reload continues and the diagnostic appears in :messages.
 
                                                          *:FerretOutput*
 :FerretOutput        Open the scratch output. It includes status, return

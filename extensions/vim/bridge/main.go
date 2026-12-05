@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"sync"
 	"syscall"
@@ -21,6 +22,8 @@ const (
 	controlTimeout  = 5 * time.Second
 	startupTimeout  = 15 * time.Second
 	acquireTimeout  = 30 * time.Second
+	// Reserved supervisor status for a reaped child that exited nonzero.
+	reapedChildExit = 3
 )
 
 var bundledVersion string
@@ -78,6 +81,10 @@ func main() {
 		err = serve(ctx, os.Stdin, os.Stdout)
 	case os.Args[1] == "supervise" && len(os.Args) >= 3:
 		err = supervise(os.Args[2:])
+		if exit, ok := err.(*exec.ExitError); ok && exit.Exited() {
+			fmt.Fprintln(os.Stderr, "ferretd:", exit)
+			os.Exit(reapedChildExit)
+		}
 	default:
 		err = errors.New("unexpected argument")
 	}
