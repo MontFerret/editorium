@@ -46,7 +46,12 @@ func vimCommand(ctx context.Context, root, directory, script string, environment
 }
 
 func runVimScript(ctx context.Context, root, directory, script string, environment ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	timeout := 30 * time.Second
+	if script == "native" {
+		// The watchdog regressions exercise three real eight-second deadlines.
+		timeout = 60 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd, err := vimCommand(ctx, root, directory, script, environment...)
 	if err != nil {
@@ -217,7 +222,8 @@ func reportVimNative(reports string, result vimNativeResult, runtimeTests bool) 
 	if runtimeTests {
 		for _, name := range []string{"Commands", "SaveAndRun", "WriteModifiedAgain", "FailuresAndRecovery",
 			"CancellationAndReload", "Configuration", "BufferDeletion", "OutputCancellation",
-			"IntegerBindings", "SavedRevision", "Shutdown"} {
+			"IntegerBindings", "SavedRevision", "ReloadAfterDaemonExit", "Shutdown", "LanguageDiagnostics", "LanguageInteractions",
+			"LanguagePositions", "LanguageInputOutline", "LanguageWatchdog", "LanguageStaleness", "LanguageDependencies", "LanguageExecution"} {
 			expected[name] = true
 		}
 	}

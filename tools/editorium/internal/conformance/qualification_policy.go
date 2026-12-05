@@ -72,9 +72,6 @@ func Behaviors() []Behavior {
 				"vscode":    "Targeted cancel forwarding ([v-cancel-page] in " + inventory + ")",
 				"jetbrains": "Held and queued page cancellation ([j-cancel-page] in " + inventory + ")",
 			}
-		case "language.signature", "language.document-symbols":
-			behavior.Gap = "Optional editor action awaits a shared scenario"
-			behavior.NativeEvidence = map[string]string{"vscode": "Native language capability checks ([v-caps] in " + inventory + ")"}
 		}
 		switch id {
 		case "language.highlighting":

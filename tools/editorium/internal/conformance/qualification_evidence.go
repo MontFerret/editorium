@@ -335,6 +335,14 @@ func validateLanguageReply(method string, data json.RawMessage, documents map[st
 		if document.Hover == "" {
 			return fmt.Errorf("missing hover text")
 		}
+	case "signature":
+		if len(document.Signatures) == 0 {
+			return fmt.Errorf("missing call signatures")
+		}
+	case "symbols":
+		if len(document.Symbols) == 0 || document.Target == nil || document.Target.Path == "" || document.Target.Position == nil {
+			return fmt.Errorf("missing outline symbols or navigation target")
+		}
 	case "highlighting":
 		if len(document.Categories) == 0 {
 			return fmt.Errorf("missing semantic categories")

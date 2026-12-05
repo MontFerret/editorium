@@ -7,6 +7,7 @@ call assert_equal('// %s', &l:commentstring)
 call assert_equal('ferretKeyword', synIDattr(synID(1, 1, 1), 'name'))
 call assert_equal(1, len(globpath(&runtimepath, 'ftdetect/ferret.vim', 0, 1)))
 call assert_equal(2, exists(':FerretRun'))
+call assert_equal(2, exists(':FerretInfo'))
 call assert_false(ferret#rpc#running())
 help ferret
 call assert_equal('ferret.txt', expand('%:t'))
@@ -15,11 +16,32 @@ call add(s:checks, 'static')
 
 if !empty($EDITORIUM_VIM_INSTALLED_TARGET)
   execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/runtime_helpers.vim')
+  execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/language_driver.vim')
   try
     let s:config = getcwd() . '/installed runtimes.json'
     call writefile([json_encode({'defaultRuntime': 'local', 'runtimes': [
           \ {'name': 'App', 'provider': 'wire', 'endpoint': $EDITORIUM_VIM_WIRE_ENDPOINT, 'insecure': v:true}]})], s:config)
     let g:ferret = {'runtime_config': s:config}
+    call writefile(['return )'], 'installed language %.fql')
+    execute 'edit ' . fnameescape('installed language %.fql')
+    let s:language = bufnr()
+    let s:diagnostics = FerretVimLanguage('diagnostics', {}, s:language).diagnostics
+    call assert_equal(1, len(s:diagnostics))
+    call assert_true(ferret#lsp#status().pid > 0)
+    call setline(1, 'return math::ab')
+    doautocmd TextChanged
+    call FerretVimLanguage('completion.accept', {'position': {'line': 0, 'column': 15}, 'label': 'math::abs'}, s:language)
+    call assert_equal('return math::abs', getline(1))
+    call setline(1, 'return math::abs(-1)')
+    doautocmd TextChanged
+    call assert_equal([], FerretVimLanguage('diagnostics', {}, s:language).diagnostics)
+    let s:hover = FerretVimLanguage('hover', {'position': {'line': 0, 'column': 13}}, s:language).hover
+    call assert_match('math::abs(number:', s:hover)
+    call assert_equal(['return )'], readfile('installed language %.fql'))
+    bwipeout!
+    if empty(v:errors)
+      call add(s:checks, 'language')
+    endif
     execute 'buffer ' . s:source
     let s:local = FerretVimTestTerminal(ferret#runtime#start(0, {}))
     call assert_equal('completed', s:local.outcome, string(s:local))
@@ -41,6 +63,11 @@ if !empty($EDITORIUM_VIM_INSTALLED_TARGET)
   catch
     call add(v:errors, v:exception . ' at ' . v:throwpoint)
   finally
+    call ferret#language#stop()
+    call assert_equal(0, ferret#lsp#status().pid)
+    if ferret#lsp#status().pid == 0
+      call add(s:checks, 'language-cleanup')
+    endif
     let s:cleanup = ferret#runtime#shutdown()
     call assert_equal('', s:cleanup)
     call assert_false(ferret#rpc#running())
@@ -48,6 +75,9 @@ if !empty($EDITORIUM_VIM_INSTALLED_TARGET)
       call add(s:checks, 'cleanup')
     endif
   endtry
+else
+  call assert_equal(0, ferret#lsp#status().pid)
+  call assert_equal('', &l:omnifunc)
 endif
 
 call writefile([json_encode({'version': v:versionlong, 'errors': v:errors, 'checks': s:checks})], $EDITORIUM_VIM_OUTPUT)

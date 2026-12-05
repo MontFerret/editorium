@@ -1,5 +1,5 @@
-// Command testproxy forwards the catalog API to a real pinned daemon. It is
-// built only by the Vim conformance harness and is never distributed.
+// Command testproxy supplies controlled transport behavior to the Vim tests.
+// It is built by the test harness and excluded from distributions.
 package main
 
 import (
@@ -79,7 +79,22 @@ func forward(ctx context.Context) context.Context {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := serve(ctx); err != nil {
+	var err error
+	if len(os.Args) == 2 && os.Args[1] == "block-vim" {
+		// Called through Vim's synchronous system() while the peer has replies ready.
+		err = os.WriteFile("editor-blocked", nil, 0o600)
+		if err == nil {
+			time.Sleep(8500 * time.Millisecond)
+		}
+	} else if len(os.Args) == 2 && os.Args[1] == "lsp" {
+		err = languageFixture(os.Stdin, os.Stdout)
+	} else {
+		err = serve(ctx)
+		if err == nil && filepath.Base(os.Args[len(os.Args)-1]) == "retire-warning.json" {
+			err = errors.New("fixture could not release previous Wire runtime")
+		}
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

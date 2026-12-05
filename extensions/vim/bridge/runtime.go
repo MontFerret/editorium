@@ -156,9 +156,9 @@ func (m *runtime) process() processStatus {
 	return observation
 }
 
-func (m *runtime) retire() error {
+func (m *runtime) retire(replacing bool) error {
 	process := m.process()
-	err := m.daemon.close()
+	err := m.daemon.close(replacing)
 	if current := m.process(); current.Alive {
 		return errors.Join(err, errors.New("the owned ferretd is still running"))
 	}
@@ -181,7 +181,7 @@ func (m *runtime) discover(config settings, replace bool) (*daemon, catalog, err
 		return nil, catalog{}, errors.Join(errors.New("runtime configuration changed; reload runtimes with :FerretReload"), err)
 	}
 	if replace {
-		cleanup := m.retire()
+		cleanup := m.retire(true)
 		if m.daemon == nil {
 			m.applied = nil
 		}
@@ -196,7 +196,7 @@ func (m *runtime) discover(config settings, replace bool) (*daemon, catalog, err
 		m.applied = &snapshot
 	}
 	if m.daemon != nil && m.daemon.process != nil && !m.process().Alive {
-		if err := m.retire(); err != nil {
+		if err := m.retire(false); err != nil {
 			fmt.Fprintln(os.Stderr, "previous ferretd:", err)
 		}
 	}
@@ -208,7 +208,7 @@ func (m *runtime) discover(config settings, replace bool) (*daemon, catalog, err
 			return nil, catalog{}, fmt.Errorf("connect to external ferretd: %w", err)
 		}
 		if info.InstanceID != m.daemon.info.InstanceID {
-			_ = m.retire()
+			_ = m.retire(false)
 		}
 	}
 	if m.daemon == nil {
@@ -283,7 +283,7 @@ func (m *runtime) close() error {
 	}
 	m.mu.Unlock()
 	m.work.Wait()
-	return m.retire()
+	return m.retire(false)
 }
 
 func fingerprint(path string) ([32]byte, error) {

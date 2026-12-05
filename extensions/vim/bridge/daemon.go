@@ -21,6 +21,8 @@ import (
 
 const daemonToken = "EDITORIUM_VIM_OWNED_TOKEN"
 
+var errReapedChild = errors.New("ferretd exited unsuccessfully")
+
 type daemon struct {
 	conn    *client.Client
 	info    client.ServerInfo
@@ -187,7 +189,11 @@ func (p *ownedProcess) collect(cmd *exec.Cmd, stderr io.Reader, token string, re
 		// Keep draining so an oversized diagnostic cannot wedge the child.
 		_, _ = io.Copy(io.Discard, stderr)
 	}
-	p.err = errors.Join(scanner.Err(), cmd.Wait())
+	waitErr := cmd.Wait()
+	if exit, ok := waitErr.(*exec.ExitError); ok && exit.ExitCode() == reapedChildExit && scanner.Err() == nil {
+		waitErr = errReapedChild
+	}
+	p.err = errors.Join(scanner.Err(), waitErr)
 	close(p.done)
 }
 
@@ -201,13 +207,18 @@ func (p *ownedProcess) stop() error {
 	_ = p.input.Close()
 	select {
 	case <-p.done:
+		if p.err != nil {
+			if diagnostic := p.details(); diagnostic != "" {
+				return fmt.Errorf("%w: %s", p.err, diagnostic)
+			}
+		}
 		return p.err
 	case <-time.After(8 * time.Second):
 		return errors.New("owned ferretd did not exit after its supervisor closed")
 	}
 }
 
-func (d *daemon) close() error {
+func (d *daemon) close(replacing bool) error {
 	if d == nil {
 		return nil
 	}
@@ -222,9 +233,17 @@ func (d *daemon) close() error {
 			select {
 			case <-d.process.done:
 			case <-time.After(controlTimeout):
+				replacing = false // parent EOF will initiate supervisor fallback
 			}
 		}
-		err = errors.Join(err, d.process.stop())
+		stopErr := d.process.stop()
+		// A lost Wire host can make ferretd report an error while releasing
+		// the runtime. Once the child is reaped, Reload can start its successor.
+		if replacing && err == nil && errors.Is(stopErr, errReapedChild) {
+			fmt.Fprintln(os.Stderr, "Previous ferretd exited with a warning:", stopErr)
+			stopErr = nil
+		}
+		err = errors.Join(err, stopErr)
 	}
 	return errors.Join(err, d.conn.Close())
 }

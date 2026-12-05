@@ -43,6 +43,8 @@ func Select(filter string) []Case {
 		language("language.diagnostics", []string{"language.document-sync"}, []string{query, sibling, "language/invalid.fql"}, []string{"document.edit", "document.read", "document.save", "document.close", "diagnostics"}, diagnosticChanges),
 		language("language.completion", nil, []string{query}, []string{"document.edit", "completion", "completion.accept", "diagnostics"}, completions),
 		language("language.hover", []string{"language.definition"}, []string{query}, []string{"hover", "definition", "diagnostics", "document.edit"}, symbolInformation),
+		language("language.signature", nil, []string{"language/signature #1.fql"}, []string{"signature", "document.edit", "diagnostics"}, signatures),
+		language("language.document-symbols", nil, []string{query}, []string{"symbols", "document.edit", "diagnostics"}, documentSymbols),
 		language("language.format", nil, []string{"language/unformatted.fql", sibling}, []string{"document.edit", "document.read", "document.save", "format", "diagnostics"}, formatting),
 		language("language.highlighting", nil, []string{"language/highlighting.fql"}, []string{"highlighting", "diagnostics"}, highlighting),
 		language("language.lifecycle", nil, []string{query}, []string{"document.edit", "diagnostics", "server.status", "server.restart", "server.disrupt", "hover"}, lifecycle),

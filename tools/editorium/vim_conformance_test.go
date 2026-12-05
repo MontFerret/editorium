@@ -23,7 +23,7 @@ func TestVimConformancePlan(t *testing.T) {
 			t.Fatalf("Vim received a coverage exception: %+v", cell.Exception)
 		}
 	}
-	if len(selected) != 22 || !slices.Contains(selected, "language.file-recognition") ||
+	if len(selected) != 30 || !slices.Contains(selected, "language.file-recognition") ||
 		!slices.Contains(selected, "runtime.run-only.config-change") || slices.Contains(selected, "execution.isolation.run-debug") {
 		t.Fatalf("unexpected cases %v", selected)
 	}
@@ -52,8 +52,13 @@ func TestVimConformancePlan(t *testing.T) {
 	if err := validateQualificationEditors(extensionNames(), conformance.PullRequest); err == nil {
 		t.Fatal("Vim was admitted to a production PR plan")
 	}
-	if plan.Contracts["vim"]["language.highlighting"] != conformance.Inapplicable || plan.Contracts["vim"]["debugger.cancel-inspection"] != conformance.Planned {
+	if plan.Contracts["vim"]["debugger.cancel-inspection"] != conformance.Planned {
 		t.Fatalf("unexpected policy: %+v", plan.Contracts["vim"])
+	}
+	for _, contract := range conformance.Behaviors() {
+		if strings.HasPrefix(contract.ID, "language.") && plan.Contracts["vim"][contract.ID] != conformance.Required {
+			t.Errorf("Vim does not require %s", contract.ID)
+		}
 	}
 }
 
@@ -65,9 +70,8 @@ func TestDaemonlessWorkerRejectsDaemonScenario(t *testing.T) {
 	}
 	plan.Cells = nil
 	plan.Workers[0].DaemonArtifact = ""
-	policy := vimConformancePolicy()
-	policy.Requirements["language.completion"] = conformance.Required
-	if _, err := conformance.GeneratePlan(plan, map[string]conformance.Policy{"vim": policy}, conformance.Select("")); err == nil || !strings.Contains(err.Error(), "requires a daemon for language.completion") {
+	plan.Selection = "language.completion"
+	if _, err := conformance.GeneratePlan(plan, map[string]conformance.Policy{"vim": vimConformancePolicy()}, conformance.Select("")); err == nil || !strings.Contains(err.Error(), "requires a daemon for language.completion") {
 		t.Fatalf("incompatible plan returned %v", err)
 	}
 }

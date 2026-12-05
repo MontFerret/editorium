@@ -16,9 +16,8 @@ type diagnosticReplay struct {
 
 func newDiagnosticReplay(editor string) *diagnosticReplay {
 	r := &diagnosticReplay{documents: make(map[string]observation)}
-	// The JetBrains editor modification stamp and its LSP document version are
-	// independent. Its driver returns both for versioned diagnostics.
-	if editor == "jetbrains" {
+	// JetBrains and Vim report the editor revision and daemon version separately.
+	if editor == "jetbrains" || editor == "vim" {
 		r.publications = make(map[string]observation)
 	}
 	return r

@@ -17,6 +17,8 @@ export class LanguageDriver {
     'completion.accept',
     'definition',
     'hover',
+    'signature',
+    'symbols',
     'highlighting',
     'format',
     'server.status',
@@ -172,6 +174,37 @@ export class LanguageDriver {
               h.contents.map((c) => (typeof c === 'string' ? c : c.value)),
             )
             .join('\n'),
+        };
+      }
+      case 'signature': {
+        const result = await vscode.commands.executeCommand<vscode.SignatureHelp>(
+          'vscode.executeSignatureHelpProvider',
+          d.uri,
+          this.position(d, p.position),
+          '(',
+        );
+        return {
+          ...await snapshot(),
+          signatures: result?.signatures.map((signature) => signature.label) ?? [],
+        };
+      }
+      case 'symbols': {
+        const values = await vscode.commands.executeCommand<vscode.DocumentSymbol[]>(
+          'vscode.executeDocumentSymbolProvider',
+          d.uri,
+        );
+        const collect = (symbols: vscode.DocumentSymbol[]): vscode.DocumentSymbol[] =>
+          symbols.flatMap((symbol) => [symbol, ...collect(symbol.children)]);
+        const symbols = collect(values ?? []);
+        const target = symbols.find((symbol) => symbol.name === p.label);
+        if (!target) throw new Error('Missing outline symbol ' + String(p.label));
+        const position = target.selectionRange.start;
+        const editor = await vscode.window.showTextDocument(d, { preview: false });
+        editor.selection = new vscode.Selection(position, position);
+        return {
+          ...await snapshot(),
+          symbols: symbols.map((symbol) => symbol.name),
+          target: { path: await realpath(d.uri.fsPath), position: { line: position.line, column: position.character } },
         };
       }
       case 'definition': {

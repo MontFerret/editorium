@@ -1,25 +1,22 @@
 let s:operations = ['document.open', 'document.create', 'document.close', 'document.edit',
-      \ 'server.status', 'shutdown', 'configure', 'discover', 'select', 'runtime.reload',
+      \ 'server.status', 'server.restart', 'server.disrupt', 'shutdown',
+      \ 'document.read', 'document.save', 'diagnostics', 'completion', 'completion.accept',
+      \ 'hover', 'signature', 'symbols', 'definition', 'highlighting', 'format', 'configure', 'discover', 'select', 'runtime.reload',
       \ 'runtime.processes', 'execution.start', 'execution.stop']
 let s:runs = {}
 let s:saved_revisions = {}
+let s:snapshots = {}
 let g:ferret = {'bridge_path': $EDITORIUM_VIM_BUILT, 'daemon_path': $FERRETD_TEST_PATH,
       \ 'workspace_root': $EDITORIUM_WORKSPACE}
 if $EDITORIUM_CASE ==# 'runtime.retry'
   let g:ferret.daemon_path = $EDITORIUM_VIM_CATALOG_PROXY
 endif
+if $EDITORIUM_CASE =~# '^language\.' && $EDITORIUM_CASE !=# 'language.file-recognition'
+  let g:ferret.language_server_path = $FERRETD_TEST_PATH
+endif
 set hidden
 runtime plugin/ferret.vim
-
-function! s:FileURI(path) abort
-  let path = substitute(a:path, '\\', '/', 'g')
-  let encoded = ''
-  for index in range(strlen(path))
-    let byte = strpart(path, index, 1)
-    let encoded .= byte =~# '^[a-zA-Z0-9_./:~-]$' ? byte : printf('%%%02X', char2nr(byte))
-  endfor
-  return (encoded[0] ==# '/' ? 'file://' : 'file:///') . encoded
-endfunction
+execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/language_driver.vim')
 
 function! s:Snapshot(buffer) abort
   let path = fnamemodify(bufname(a:buffer), ':p')
@@ -27,10 +24,17 @@ function! s:Snapshot(buffer) abort
   let tick = string(getbufvar(a:buffer, 'changedtick'))
   let saved = get(s:saved_revisions, a:buffer, {})
   let revision = get(saved, 'tick', '') ==# tick ? saved.revision : tick
-  return {'path': path, 'uri': s:FileURI(path), 'handle': string(a:buffer),
-        \ 'revision': revision,
+  let source = ferret#text#source(a:buffer)
+  let previous = get(s:snapshots, a:buffer, {})
+  if !empty(previous) && previous.text ==# source
+    let revision = previous.revision
+  endif
+  let snapshot = {'path': path, 'uri': ferret#text#uri(path), 'handle': string(a:buffer),
+        \ 'revision': revision, 'text': source,
         \ 'language': empty(filetype) ? 'plaintext' : filetype,
         \ 'dirty': getbufvar(a:buffer, '&modified') ? v:true : v:false}
+  let s:snapshots[a:buffer] = snapshot
+  return snapshot
 endfunction
 
 function! s:Open(method, path) abort
@@ -65,22 +69,24 @@ endfunction
 
 function! s:Edit(params) abort
   let buffer = s:Buffer(a:params)
-  let lines = split(a:params.text, "\n", 1)
-  let eol = !empty(lines) && lines[-1] ==# ''
-  if eol
-    call remove(lines, -1)
+  execute 'buffer ' . buffer
+  let text = a:params.text
+  if has_key(a:params, 'range')
+    let source = ferret#text#source(buffer)
+    let first = a:params.range.start
+    let last = a:params.range.end
+    let start = FerretVimOffset(source, {'line': first.line, 'character': first.column})
+    let end = FerretVimOffset(source, {'line': last.line, 'character': last.column})
+    let text = strpart(source, 0, start) . text . strpart(source, end)
   endif
-  if empty(lines)
-    let lines = ['']
-  endif
+  let [lines, eol] = ferret#text#parts(text)
   call setbufline(buffer, 1, lines)
-  if !empty(getbufline(buffer, len(lines)+1))
+  if line('$') > len(lines)
     call deletebufline(buffer, len(lines)+1, '$')
   endif
-  call setbufvar(buffer, '&endofline', eol)
-  let document = s:Snapshot(buffer)
-  let document.text = join(getbufline(buffer, 1, '$'), "\n") . (eol ? "\n" : '')
-  return document
+  let &l:endofline = eol
+  doautocmd TextChanged
+  return s:Snapshot(buffer)
 endfunction
 
 function! s:Settle(slot, result, error) abort
@@ -183,13 +189,31 @@ function! s:Dispatch(method, params) abort
   elseif a:method ==# 'document.close'
     let buffer = s:Buffer(a:params)
     let document = s:Snapshot(buffer)
-    execute 'bwipeout ' . buffer
+    execute 'bwipeout! ' . buffer
+    call remove(s:snapshots, buffer)
     if bufexists(buffer)
       throw 'document remained open: ' . document.path
     endif
     return document
+  elseif a:method ==# 'document.read'
+    return s:Snapshot(s:Buffer(a:params))
+  elseif a:method ==# 'document.save'
+    let buffer = s:Buffer(a:params)
+    execute 'buffer ' . buffer
+    let revision = s:Snapshot(buffer).revision
+    setlocal nofixendofline
+    silent write
+    let s:saved_revisions[buffer] = {'tick': string(getbufvar(buffer, 'changedtick')), 'revision': revision}
+    return s:Snapshot(buffer)
   elseif a:method ==# 'server.status'
-    return {'pid': ferret#rpc#pid()}
+    return {'pid': $EDITORIUM_CASE =~# '^language\.' ? ferret#lsp#status().pid : ferret#rpc#pid()}
+  elseif a:method ==# 'server.restart' || a:method ==# 'server.disrupt'
+    return FerretVimLanguageTransition(a:method, a:params)
+  elseif index(['diagnostics', 'completion', 'completion.accept', 'hover', 'signature', 'symbols',
+        \ 'definition', 'highlighting', 'format'], a:method) >= 0
+    let buffer = s:Buffer(a:params)
+    let details = FerretVimLanguage(a:method, a:params, buffer)
+    return extend(s:Snapshot(buffer), details)
   elseif a:method ==# 'configure'
     let g:ferret.runtime_config = a:params.path
     return {}
@@ -214,6 +238,7 @@ function! s:Dispatch(method, params) abort
     endwhile
     throw 'Vim did not acknowledge the cancellation request'
   elseif a:method ==# 'shutdown'
+    call ferret#language#stop()
     let err = ferret#runtime#shutdown()
     if !empty(err)
       throw err

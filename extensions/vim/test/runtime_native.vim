@@ -154,8 +154,34 @@ function! s:Configuration() abort
   endtry
 endfunction
 
+function! s:ReloadCatalog() abort
+  let request = {}
+  call ferret#runtime#catalog(1, function('s:CatalogDone', [request]))
+  call assert_equal('', s:Until(request))
+  call assert_equal('local', get(request.catalog, 'default', ''))
+endfunction
+
+function! s:UseWarningDaemon() abort
+  let config = 'retire-warning.json'
+  call writefile(['{"defaultRuntime":"local","runtimes":[]}'], config)
+  let g:ferret = extend(copy(g:ferret), {'daemon_path': $EDITORIUM_VIM_CATALOG_PROXY, 'runtime_config': config})
+  call s:ReloadCatalog()
+endfunction
+
+function! s:ReloadAfterDaemonExit() abort
+  let original = copy(g:ferret)
+  try
+    call s:UseWarningDaemon()
+  finally
+    let g:ferret = original
+  endtry
+  call s:ReloadCatalog()
+  call FerretVimWait({-> execute('messages') =~# 'fixture could not release previous Wire runtime'}, 'previous daemon diagnostic')
+endfunction
+
 function! s:Shutdown() abort
-  call assert_equal('', ferret#runtime#shutdown())
+  call s:UseWarningDaemon()
+  call assert_match('Ferret bridge cleanup failed', ferret#runtime#shutdown())
   call assert_false(ferret#rpc#running())
 endfunction
 
@@ -255,6 +281,6 @@ endfunction
 function! FerretVimRuntimeCases() abort
   let names = ['Commands', 'SaveAndRun', 'WriteModifiedAgain', 'FailuresAndRecovery',
         \ 'CancellationAndReload', 'Configuration', 'BufferDeletion', 'OutputCancellation',
-        \ 'IntegerBindings', 'SavedRevision', 'Shutdown']
+        \ 'IntegerBindings', 'SavedRevision', 'ReloadAfterDaemonExit', 'Shutdown']
   return map(names, {_, name -> [name, function('s:' . name)]})
 endfunction

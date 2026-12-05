@@ -173,9 +173,15 @@ let s:results = []
 let s:cases = map(['Recognition', 'FiletypeOverride', 'BufferOptions', 'Syntax', 'Latin1Syntax'],
       \ {_, name -> [name, function('s:' . name)]})
 if !empty($EDITORIUM_VIM_DAEMON)
-  let g:ferret = {'bridge_path': $EDITORIUM_VIM_BUILT, 'daemon_path': $EDITORIUM_VIM_DAEMON}
+  let g:ferret = {'bridge_path': $EDITORIUM_VIM_BUILT, 'daemon_path': $EDITORIUM_VIM_DAEMON,
+        \ 'language_server_path': $EDITORIUM_VIM_DAEMON}
   execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/runtime_native.vim')
-  call extend(s:cases, FerretVimRuntimeCases())
+  execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/language_native.vim')
+  let s:runtime = FerretVimRuntimeCases()
+  let s:shutdown = remove(s:runtime, -1)
+  call extend(s:cases, s:runtime)
+  call extend(s:cases, FerretVimLanguageCases())
+  call add(s:cases, s:shutdown)
 endif
 for [s:name, s:Case] in s:cases
   let v:errors = []

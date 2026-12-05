@@ -6,7 +6,7 @@ on:
       profile:
         description: Qualification profile (read-only validation)
         type: choice
-        options: [pr, release, language-cleanup]
+        options: [pr, release, language-cleanup, language-insight-windows]
         default: pr
   workflow_call:
     inputs:
@@ -34,9 +34,10 @@ permissions:
   actions: read
 
 jobs:
-  language-cleanup:
-    if: inputs.profile == 'language-cleanup'
-    runs-on: ubuntu-24.04
+  focused-language:
+    name: ${{ inputs.profile }}
+    if: inputs.profile == 'language-cleanup' || inputs.profile == 'language-insight-windows'
+    runs-on: ${{ inputs.profile == 'language-insight-windows' && 'windows-2025' || 'ubuntu-24.04' }}
     env:
       EDITORIUM_GRADLE_OFFLINE: '1'
     steps:
@@ -50,7 +51,25 @@ jobs:
       - uses: ./.github/actions/gradle-dependencies
       - uses: ./.github/actions/go-dependencies
       - uses: ./.github/actions/ferretd-cache
+      - name: Set up Make
+        if: runner.os == 'Windows'
+        run: choco install make --no-progress --yes
+      - name: Exercise signature help and File Structure navigation
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          status=0
+          for scenario in language.signature language.document-symbols; do
+            make test jetbrains SUITE=conformance CASE="$scenario" || status=1
+          done
+          cat .dist/conformance/development-*/report/summary.md >> "$GITHUB_STEP_SUMMARY"
+          jq -es --arg revision "$GITHUB_SHA" '
+            length == 2 and ([.[].Case] | sort == ["language.document-symbols", "language.signature"]) and
+            all(.[]; .WorkerID == "jetbrains-windows-amd64" and .Revision == $revision and .Outcome == "passed")
+          ' .dist/conformance/development-*/results/jetbrains-windows-amd64/*/result.json || status=1
+          exit "$status"
       - name: Exercise diagnostics, recognition and project disposal
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           status=0
@@ -61,13 +80,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: jetbrains-language-cleanup-${{ github.run_attempt }}
+          name: jetbrains-${{ inputs.profile }}-${{ github.run_attempt }}
           path: .dist/conformance/development-*/
           include-hidden-files: true
           if-no-files-found: error
 
   conformance-plan:
-    if: inputs.plan-artifact == '' && inputs.profile != 'language-cleanup'
+    if: inputs.plan-artifact == '' && !startsWith(inputs.profile, 'language-')
     runs-on: ubuntu-24.04
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
@@ -211,7 +230,7 @@ jobs:
           path: extensions/jetbrains/build/reports/tests/
 
   package:
-    if: inputs.profile != 'language-cleanup' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || inputs.profile == 'release' || inputs.plan-artifact != '')
+    if: ${{ !startsWith(inputs.profile, 'language-') && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || inputs.profile == 'release' || inputs.plan-artifact != '') }}
     name: Build, verify, and package
     env:
       JETBRAINS_RELEASE_COMMIT: ${{ inputs.commit }}
