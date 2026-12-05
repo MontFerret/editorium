@@ -59,7 +59,7 @@ function! ferret#debug#launch(save) abort
   let params.stopOnEntry = get(get(b:, 'ferret_debug', {}), 'stop_on_entry', 0) ? v:true : v:false
   let id = ferret#rpc#next()
   let source = bufnr()
-  let path = ferret#breakpoint#path(params.path)
+  let path = ferret#breakpoint#source(source)
   let r = {'id': id, 'source': source, 'path': path, 'root': '', 'bridge': bridge,
         \ 'digest': sha256(ferret#text#source(source)), 'tick': b:changedtick, 'window': win_getid(), 'state': 'starting', 'generation': 0, 'frame': 0,
         \ 'stack': [], 'bindings': {}, 'views': {}, 'output': [], 'terminal': {}, 'runtime': '', 'provider': '',

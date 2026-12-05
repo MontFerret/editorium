@@ -77,7 +77,8 @@ function! s:DebugAdmission() abort
     call FerretVimDebugWait({-> !empty(linked.stop) || !empty(linked.terminal)}, 'breakpoint through linked workspace')
     if empty(linked.stop) | throw 'Linked workspace did not stop: ' . string(linked.terminal) | endif
     call assert_equal([original,2], [bufnr(),line('.')], 'navigate in original linked source buffer')
-    call assert_equal('FerretBreakpointVerified', sign_getplaced(original,{'group':'FerretBreakpoints'})[0].signs[0].name)
+    let signs = sign_getplaced(original,{'group':'FerretBreakpoints'})[0].signs
+    call assert_equal(['FerretBreakpointVerified'], map(signs,{_,v -> v.name}), string(linked.bindings))
     FerretContinue
     call FerretVimDebugWait({-> !empty(linked.terminal)}, 'debug through linked workspace')
     FerretClearBreakpoints

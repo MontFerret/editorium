@@ -18,6 +18,13 @@ function! ferret#breakpoint#path(path) abort
   return simplify(resolve(fnamemodify(a:path, ':p')))
 endfunction
 
+function! ferret#breakpoint#source(buffer) abort
+  let name = getbufinfo(a:buffer)[0].name
+  let path = ferret#breakpoint#path(name)
+  call setbufvar(a:buffer, 'ferret_breakpoint_path', path)
+  return path
+endfunction
+
 function! s:Load() abort
   if s:loaded | return | endif
   let s:loaded = 1
@@ -46,20 +53,32 @@ function! s:Draw(path, buffer) abort
   endfor
 endfunction
 
+function! s:Buffers(path) abort
+  " A resolved junction path need not be a name Vim associates with bufnr().
+  " Draw in the loaded buffers which registered this source identity.
+  return filter(getbufinfo({'bufloaded': 1}), {_, b -> get(b.variables, 'ferret_breakpoint_path', '') ==# a:path})
+endfunction
+
+function! s:DrawPath(path) abort
+  for buffer in s:Buffers(a:path)
+    call s:Draw(a:path, buffer.bufnr)
+  endfor
+endfunction
+
 function! ferret#breakpoint#restore(buffer) abort
   call s:Load()
-  call s:Draw(ferret#breakpoint#path(bufname(a:buffer)), a:buffer)
+  call s:Draw(ferret#breakpoint#source(a:buffer), a:buffer)
 endfunction
 
 function! s:Changed(path) abort
   let g:FERRET_BREAKPOINTS = json_encode(s:points)
   let s:bound[a:path] = {}
-  call s:Draw(a:path, bufnr(a:path))
+  call s:DrawPath(a:path)
   if exists('*ferret#debug#breakpoints') | call ferret#debug#breakpoints(a:path) | endif
 endfunction
 
 function! ferret#breakpoint#capture(buffer) abort
-  let path = ferret#breakpoint#path(bufname(a:buffer))
+  let path = ferret#breakpoint#source(a:buffer)
   if !has_key(s:points, path) | return | endif
   let positions = {}
   for sign in sign_getplaced(a:buffer, {'group': 'FerretBreakpoints'})[0].signs
@@ -76,7 +95,7 @@ endfunction
 function! ferret#breakpoint#toggle() abort
   call s:Load()
   if &filetype !=# 'ferret' || empty(expand('%:p')) | throw 'Choose a named Ferret source buffer' | endif
-  let path = ferret#breakpoint#path(expand('%:p'))
+  let path = ferret#breakpoint#source(bufnr())
   call ferret#breakpoint#capture(bufnr())
   let rows = get(s:points, path, [])
   let previous = len(rows)
@@ -109,17 +128,19 @@ endfunction
 
 function! ferret#breakpoint#confirm(path, bindings) abort
   let s:bound[a:path] = a:bindings
-  call s:Draw(a:path, bufnr(a:path))
+  call s:DrawPath(a:path)
 endfunction
 
 function! ferret#breakpoint#list() abort
   call s:Load()
   let rows = []
   for [path, points] in items(s:points)
+    let buffers = s:Buffers(path)
+    let location = empty(buffers) ? {'filename':path} : {'bufnr':buffers[0].bufnr}
     for point in points
       let b = get(get(s:bound, path, {}), point.line, {})
       let label = !point.enabled ? 'disabled' : get(b, 'verified', 0) ? 'verified at line ' . get(b, 'line', point.line) : get(b, 'message', 'unverified')
-      call add(rows, {'filename': path, 'lnum': point.line, 'text': label})
+      call add(rows, extend(copy(location), {'lnum': point.line, 'text': label}))
     endfor
   endfor
   call setloclist(0, [], ' ', {'title': 'Ferret breakpoints', 'items': rows})

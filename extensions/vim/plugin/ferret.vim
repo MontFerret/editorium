@@ -64,7 +64,7 @@ unlet s:command
 
 augroup ferret_debug
   autocmd!
-  autocmd BufReadPost *.fql if exists('*sign_place') | call ferret#breakpoint#restore(str2nr(expand('<abuf>'))) | endif
+  autocmd BufReadPost,BufFilePost *.fql if exists('*sign_place') | call ferret#breakpoint#restore(str2nr(expand('<abuf>'))) | endif
   autocmd BufWritePost,BufUnload *.fql if exists('*ferret#breakpoint#capture') | call ferret#breakpoint#capture(str2nr(expand('<abuf>'))) | endif
   autocmd TextChanged,TextChangedI,BufWritePost *.fql if exists('*ferret#debug#changed') | call ferret#debug#changed(bufnr()) | endif
   autocmd BufDelete,BufWipeout * if exists('*ferret#debug#close_source') | call ferret#debug#close_source(str2nr(expand('<abuf>'))) | endif
