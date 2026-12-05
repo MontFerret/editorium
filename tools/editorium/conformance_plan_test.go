@@ -61,7 +61,7 @@ func TestQualificationPlansAllCurrentEditorTargets(t *testing.T) {
 			exceptions++
 		}
 	}
-	const existingProductionCases = 41
+	const existingProductionCases = 43
 	if executable != existingProductionCases*len(plan.Workers) || exceptions != 2*len(plan.Workers) {
 		t.Fatalf("expected every current case and two approved gaps per worker, got %d executions and %d gaps", executable, exceptions)
 	}

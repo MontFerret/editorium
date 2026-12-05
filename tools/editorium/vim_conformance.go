@@ -2,26 +2,12 @@ package main
 
 import (
 	"context"
-	"strings"
 
 	"github.com/MontFerret/editorium/tools/editorium/internal/conformance"
 )
 
 func vimConformancePolicy() conformance.Policy {
-	policy := conformance.Policy{
-		Default: conformance.Inapplicable, DefaultReason: "Vim provides Ferret language support and program execution",
-		Requirements: make(map[string]conformance.Requirement),
-		RunOnly:      true,
-	}
-	for _, behavior := range conformance.Behaviors() {
-		switch {
-		case strings.HasPrefix(behavior.ID, "debugger."):
-			policy.Requirements[behavior.ID] = conformance.Planned
-		case strings.HasPrefix(behavior.ID, "language."), strings.HasPrefix(behavior.ID, "runtime."), strings.HasPrefix(behavior.ID, "execution."):
-			policy.Requirements[behavior.ID] = conformance.Required
-		}
-	}
-	return policy
+	return conformance.Policy{Default: conformance.Required, NativeInspectionCancellation: true, CatalogRetry: true}
 }
 
 func vimHostedProfile(platform string) (profile, version string) {

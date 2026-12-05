@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 )
 
-// WireCancellationSmoke gives an installed-editor check a real, controlled
+// InstalledWireSmoke gives an installed-editor check a real, controlled
 // Wire application. The marker is published only after its query entered.
-func WireCancellationSmoke(ctx context.Context, binary, directory, token string, run func(string, string) error) (err error) {
+func InstalledWireSmoke(ctx context.Context, binary, directory, token string, run func(string, string) error) (err error) {
 	log, err := os.Create(filepath.Join(directory, "wire-installed.log"))
 	if err != nil {
 		return err
@@ -46,12 +46,38 @@ func WireCancellationSmoke(ctx context.Context, binary, directory, token string,
 	if _, err := f.wait(ctx, "cancelled", 0, token); err != nil {
 		return err
 	}
-	compiled, err := f.wait(ctx, "compile", 0, "")
-	if err != nil || compiled.ID == 0 {
-		return errors.Join(errors.New("installed Wire run has no compiled binding"), err)
+	// All installed sessions have finished before Vim exits. Check every binding,
+	// including the one acquired by the rejected program.
+	expected := map[string]bool{"installed wire.fql": false, "debug smoke.fql": true,
+		"debug-first.fql": true, "debug-second.fql": true, "invalid debug.fql": false}
+	bindings := make(map[uint64]bool)
+	for _, event := range f.events.snapshot() {
+		if event.Event != "compile" {
+			continue
+		}
+		source := filepath.Base(event.Token)
+		debug, ok := expected[source]
+		if !ok || event.ID == 0 || bindings[event.ID] {
+			return fmt.Errorf("unexpected installed Wire compile %q on binding %d", source, event.ID)
+		}
+		delete(expected, source)
+		bindings[event.ID] = true
+		if debug {
+			if _, err := f.wait(ctx, "debugStart", event.ID, ""); err != nil {
+				return err
+			}
+		}
+		if err := checkRelease(ctx, f, event.ID, 0); err != nil {
+			return err
+		}
 	}
-	if err := checkRelease(ctx, f, compiled.ID, 0); err != nil {
-		return err
+	if len(expected) != 0 {
+		return fmt.Errorf("missing installed Wire compiles: %v", expected)
+	}
+	for _, event := range f.events.snapshot() {
+		if event.Event == "connected" && !bindings[event.ID] {
+			return fmt.Errorf("unaccounted installed Wire connection %d", event.ID)
+		}
 	}
 	select {
 	case <-f.child.done:

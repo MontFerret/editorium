@@ -4,6 +4,7 @@ go 1.26.1
 
 require (
 	github.com/MontFerret/ferretd v1.0.0-alpha.15
+	github.com/google/go-dap v0.12.0
 	golang.org/x/sys v0.49.0
 	google.golang.org/grpc v1.85.0
 )

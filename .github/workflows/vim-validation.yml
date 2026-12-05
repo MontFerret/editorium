@@ -161,7 +161,7 @@ jobs:
               .SHA256 == $expected and .Package.Revision == $revision and .Package.Target == $target
               and (if $target == "" then .Package.DaemonDigest == "" and .Checks == ["static"] else
                 .Package.DaemonDigest == $daemon and ((.Checks | sort) ==
-                  ["cleanup", "language", "language-cleanup", "local-run", "static", "wire-cancel"]) end)
+                  ["cleanup", "failed-debug", "language", "language-cleanup", "local-debug", "local-run", "static", "wire-cancel", "wire-debug"]) end)
             ' "$EDITORIUM_VIM_REPORTS/installed.json"
             printf -- '- Vim %s ZIP %s verified on %s\n' "$flavor" "$expected" "$WORKER" >> "$GITHUB_STEP_SUMMARY"
           done

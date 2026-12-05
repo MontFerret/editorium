@@ -1,0 +1,2 @@
+LET numerator = @value
+RETURN numerator / @divisor

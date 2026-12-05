@@ -23,8 +23,8 @@ func TestVimConformancePlan(t *testing.T) {
 			t.Fatalf("Vim received a coverage exception: %+v", cell.Exception)
 		}
 	}
-	if len(selected) != 30 || !slices.Contains(selected, "language.file-recognition") ||
-		!slices.Contains(selected, "runtime.run-only.config-change") || slices.Contains(selected, "execution.isolation.run-debug") {
+	if len(selected) != 47 || !slices.Contains(selected, "language.file-recognition") ||
+		!slices.Contains(selected, "runtime.config-change") || !slices.Contains(selected, "runtime.retry") || !slices.Contains(selected, "execution.isolation.run-debug") {
 		t.Fatalf("unexpected cases %v", selected)
 	}
 	worker := &plan.Workers[0]
@@ -52,7 +52,7 @@ func TestVimConformancePlan(t *testing.T) {
 	if err := validateQualificationEditors(extensionNames(), conformance.PullRequest); err == nil {
 		t.Fatal("Vim was admitted to a production PR plan")
 	}
-	if plan.Contracts["vim"]["debugger.cancel-inspection"] != conformance.Planned {
+	if plan.Contracts["vim"]["debugger.cancel-inspection"] != conformance.Required {
 		t.Fatalf("unexpected policy: %+v", plan.Contracts["vim"])
 	}
 	for _, contract := range conformance.Behaviors() {

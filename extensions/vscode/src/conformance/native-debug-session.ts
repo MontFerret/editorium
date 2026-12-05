@@ -51,6 +51,12 @@ export class NativeDebugSession {
         this.breakpoints = (args.lines as number[]).map(line =>
           new vscode.SourceBreakpoint(new vscode.Location(document!.uri, new vscode.Position(line, 0))));
         vscode.debug.addBreakpoints(this.breakpoints);
+        if (args.live === true) {
+          const expected = this.breakpoints.map(bp => bp.location.range.start.line + 1);
+          await this.tracker.waitAfter(this.stopMessage!, m => m.command === 'setBreakpoints' && m.success === true &&
+            m.body?.breakpoints?.length === expected.length &&
+            m.body.breakpoints.every((bp, index) => bp.verified && bp.line === expected[index]));
+        }
         return {};
       case 'debug.launch': return this.launch(document!, args.parameters);
       case 'debug.capabilities': return { distantRange: true };

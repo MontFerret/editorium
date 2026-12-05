@@ -181,6 +181,8 @@ if !empty($EDITORIUM_VIM_DAEMON)
   let s:shutdown = remove(s:runtime, -1)
   call extend(s:cases, s:runtime)
   call extend(s:cases, FerretVimLanguageCases())
+  execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/debug_native.vim')
+  call extend(s:cases, FerretVimDebugCases())
   call add(s:cases, s:shutdown)
 endif
 for [s:name, s:Case] in s:cases

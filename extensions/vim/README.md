@@ -2,7 +2,7 @@
 
 Editorium’s experimental Vim integration provides Ferret syntax, live
 diagnostics, completion, documentation, navigation, and formatting for
-`.fql` files. It runs saved programs on native or application-hosted Wire
+`.fql` files. It runs and debugs saved programs on native or application-hosted Wire
 runtimes.
 
 ## Install
@@ -35,7 +35,7 @@ $HOME/vimfiles/pack/ferret/start/ on Windows. Install one flavor at a time.
 Runtime ZIPs include the bridge, pinned ferretd, their checksums, version
 metadata, and license notices. Preserve file permissions when extracting a
 Unix ZIP. Opening an eligible file starts a private language job when ferretd
-is available. The execution bridge starts on the first Run or catalog request.
+is available. The execution bridge starts on the first Run, Debug or catalog request.
 
 For a checkout, prepend extensions/vim to 'runtimepath' before enabling
 filetypes and syntax. With vim-plug, use the repository’s extensions/vim
@@ -100,6 +100,41 @@ Optional Vim mappings can use `<Plug>(FerretRun)`, `<Plug>(FerretCancel)`, and
 nmap <leader>fr <Plug>(FerretRun)
 nmap <leader>fc <Plug>(FerretCancel)
 nmap <leader>fo <Plug>(FerretOutput)
+~~~
+
+## Debug a saved program
+
+Save this as `example.fql` and put the cursor on the second line.
+
+~~~fql
+LET items = [{value: 41}]
+RETURN items[0].value + 1
+~~~
+
+1. Run `:FerretBreakpoint`, then `:FerretDebug`. The breakpoint sign changes when the adapter verifies the line. At suspension a separate sign marks the actual instruction.
+2. Open `:FerretVariables`. Press Enter on **Locals**, then on **items**, its first child, and **value**. The leaf shows 41. Use Enter to collapse a branch, or choose **More…** and **Previous page** for large collections.
+3. Run `:FerretWatch items[0].value` to follow the value at subsequent stops. Use `:FerretEvaluate items[0].value + 1` for a single frame-scoped evaluation. Structured results expand in either view. An unsupported expression displays its own adapter error.
+4. Use `:FerretStack` and press Enter on a frame to navigate and inspect its locals. The instruction sign stays at the suspended frame. Use `:FerretContinue`, then `:FerretOutput` to see the result, 42.
+
+| Action | Interaction |
+| --- | --- |
+| Start | `:FerretDebug` uses the same saved-source, runtime, workspace, parameters and directory settings as Run. Save edits first or authorize a normal write with `:FerretDebug!`. For a stop at entry set `let b:ferret_debug = {'stop_on_entry': 1}`. |
+| Manage breakpoints | Toggle the cursor line with `:FerretBreakpoint`. Open `:FerretBreakpoints` for requested and resolved locations, press `t` to disable or enable a row, or use `:FerretClearBreakpoints` to remove all definitions. The adapter supports unconditional line breakpoints. |
+| Control execution | `:FerretContinue`, `:FerretPause`, `:FerretStepOver`, `:FerretStepInto`, `:FerretStepOut`, and `:FerretStop` operate asynchronously. Start a fresh session with `:FerretDebug` after termination. |
+| Review watches | `:FerretWatches` opens the workspace’s expressions. Press `d` on an expression to remove it. Values refresh on frame selection and suspension. Breakpoint and watch definitions survive relaunches. Vim can also persist them across restarts with the uppercase-variable flag in `'viminfo'` (see `:help viminfo-!`). |
+| Dismiss a view | Press `q` or use `:close` in a debugger scratch split. Closing Variables dismisses the tree and cancels outstanding reads for that view. Reopen it explicitly. Wiping the owning source requests Stop. |
+| Choose a session | Issue commands from the source or its debugger split when several sessions are open. The output header shows state and runtime. Editing the launched source hides its instruction sign when the text differs from the snapshot. |
+
+Debug requires the runtime-enabled package and Vim signs. Native and Wire sessions use the pinned adapter with managed runtime settings. An external `daemon_endpoint` supports Run and catalog access. Debug reports the attachment limitation before starting an adapter. To use managed Debug explicitly, remove that endpoint from your configuration, set the desired runtime configuration, and apply `:FerretReload`. [External debugger attachment](https://github.com/MontFerret/ferretd/issues/41)
+
+Inspect `:FerretOutput` and `:messages` after a lost runtime or failed launch. Restore the application, apply any configuration change with `:FerretReload` after active sessions finish, and start a fresh Debug session. Inspection handles expire on resume. A watch expression uses the adapter’s supported evaluation syntax.
+
+Optional mapping targets include `<Plug>(FerretDebug)`, `<Plug>(FerretBreakpoint)`, `<Plug>(FerretContinue)`, `<Plug>(FerretPause)`, `<Plug>(FerretStepOver)`, `<Plug>(FerretStepInto)`, `<Plug>(FerretStepOut)`, `<Plug>(FerretStop)`, `<Plug>(FerretStack)`, `<Plug>(FerretVariables)`, and `<Plug>(FerretWatches)`. For example:
+
+~~~vim
+nmap <leader>db <Plug>(FerretBreakpoint)
+nmap <leader>dd <Plug>(FerretDebug)
+nmap <leader>dn <Plug>(FerretStepOver)
 ~~~
 
 ## Runtime selection and configuration
@@ -180,10 +215,10 @@ make test-installed vim TARGET=darwin-arm64
 Use `EDITORIUM_VIM` for an alternate console executable. Runtime tests require
 local loopback. The native suite uses the pinned daemon. The shared Go runner
 drives Vim through the native driver and asserts language features, runtime
-transitions, execution, and Wire fixture behavior. Installed validation uses
+transitions, execution, debugger controls, inspection, and Wire fixture behavior. Installed validation uses
 the downloaded ZIPs in isolated native package directories. It exercises
 static editing, tests the bundled language job, runs a local program, and
-verifies Wire cancellation and cleanup. Reports include editor, candidate,
+verifies Wire cancellation, local and Wire debugging, failed launch cleanup, and sibling session survival. Reports include editor, candidate,
 daemon and installed archive identity, along with command and cleanup
 evidence. [Shared conformance guide](../../docs/architecture/conformance-testing.md#vim-driver)
 
@@ -192,12 +227,9 @@ output. Its editor-local Go bridge handles versioned, bounded JSON lines on
 private job pipes and delegates daemon negotiation, catalog, workspaces, and
 execution to ferretd’s Go client. ferretd uses upstream Wire clients for
 application runtimes. The bridge manages a private daemon when needed and
-owns each run’s acquisition, cancellation, and cleanup. The message envelope
-can carry later capabilities independently of these runtime commands. Future
-Vim debugger launch commands should share Run’s explicit save authorization. Lab’s
-CLI test reporters cannot supply catalog identity or authoritative execution
-cancellation, and duplicating Wire in Vimscript would put protocol ownership
-in the editor. The separate Go module is checked against `ferretd.json` during
+owns each run’s acquisition, cancellation, and cleanup. For Debug, the bridge owns a per-launch pinned `ferretd dap` child. The adapter owns local execution or the Wire connection to the application. [Vim debugger architecture](../../docs/architecture/vim-debugger.md)
+
+The separate Go module is checked against `ferretd.json` during
 build. Installed binaries never depend on the fixture-only catalog proxy.
 
 For troubleshooting, use `:messages` for language startup and connection

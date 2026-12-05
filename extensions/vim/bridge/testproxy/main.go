@@ -80,7 +80,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	var err error
-	if len(os.Args) == 2 && os.Args[1] == "block-vim" {
+	if dir := os.Getenv("EDITORIUM_VIM_HELD_PAGE"); len(os.Args) == 1 && dir != "" {
+		err = holdDebugReply(dir)
+	} else if len(os.Args) == 2 && os.Args[1] == "block-vim" {
 		// Called through Vim's synchronous system() while the peer has replies ready.
 		err = os.WriteFile("editor-blocked", nil, 0o600)
 		if err == nil {

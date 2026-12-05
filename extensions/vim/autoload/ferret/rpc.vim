@@ -87,7 +87,11 @@ function! s:Receive(epoch, channel, line) abort
       let Callback = remove(s:pending, packet.id)
       call call(Callback, [get(packet, 'result', v:null), get(packet, 'error', '')])
     elseif has_key(packet, 'event')
-      call ferret#runtime#event(packet)
+      if packet.event =~# '^debug\.'
+        call ferret#debug#event(packet)
+      else
+        call ferret#runtime#event(packet)
+      endif
     endif
   catch
     let s:diagnostic = v:exception
@@ -120,6 +124,7 @@ function! s:Closed(epoch, channel) abort
   endfor
   if !s:ending
     call ferret#runtime#disconnected(message)
+    if exists('*ferret#debug#disconnected') | call ferret#debug#disconnected(message) | endif
   endif
 endfunction
 
