@@ -7,6 +7,7 @@ call assert_equal('// %s', &l:commentstring)
 call assert_equal('ferretKeyword', synIDattr(synID(1, 1, 1), 'name'))
 call assert_equal(1, len(globpath(&runtimepath, 'ftdetect/ferret.vim', 0, 1)))
 call assert_equal(2, exists(':FerretRun'))
+call assert_equal(2, exists(':FerretDebug'))
 call assert_equal(2, exists(':FerretInfo'))
 call assert_false(ferret#rpc#running())
 help ferret
@@ -49,6 +50,21 @@ if !empty($EDITORIUM_VIM_INSTALLED_TARGET)
       call assert_equal('true', s:local.result)
       call add(s:checks, 'local-run')
     endif
+    execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/debug_native.vim')
+    call writefile(['RETURN 3'], 'startup debug.fql')
+    edit startup\ debug.fql
+    let b:ferret_run = {'runtime':'App'}
+    let s:starting = ferret#debug#session(ferret#debug#launch(0))
+    call FerretVimDebugWait({-> filereadable($EDITORIUM_VIM_WIRE_MARKER . '.compile') || !empty(s:starting.terminal)}, 'held Wire compile')
+    call assert_true(filereadable($EDITORIUM_VIM_WIRE_MARKER . '.compile'))
+    FerretStop
+    call FerretVimDebugWait({-> s:starting.state ==# 'terminating'}, 'accepted startup stop')
+    call writefile([], $EDITORIUM_VIM_WIRE_MARKER . '.stop')
+    call FerretVimDebugWait({-> !empty(s:starting.terminal)}, 'cancel held debug launch')
+    call assert_equal('cancelled',s:starting.state,string(s:starting.terminal))
+    call assert_true(s:starting.terminal.shutdownRequested && !s:starting.terminal.forced)
+    call assert_equal(0,s:starting.terminal.code)
+    if empty(v:errors) | call add(s:checks,'debug-startup-cancel') | endif
     call writefile(['RETURN DEMO::BLOCK(@token)'], 'installed wire.fql')
     edit installed\ wire.fql
     let s:run = ferret#runtime#start(0, {'runtime': 'App', 'parameters': {'token': 'installed'}})
@@ -60,6 +76,20 @@ if !empty($EDITORIUM_VIM_INSTALLED_TARGET)
     if s:wire.outcome ==# 'cancelled'
       call add(s:checks, 'wire-cancel')
     endif
+    call FerretVimDebugSmoke('local')
+    if empty(v:errors) | call add(s:checks,'local-debug') | endif
+    call FerretVimDebugSmoke('App')
+    call FerretVimDebugSiblings('App')
+    if empty(v:errors) | call add(s:checks,'wire-debug') | endif
+    call writefile(['RETURN )'], 'invalid debug.fql')
+    edit invalid\ debug.fql
+    let b:ferret_run = {'runtime':'App'}
+    let s:failed = ferret#debug#session(ferret#debug#launch(0))
+    call FerretVimDebugWait({-> !empty(s:failed.terminal)},'installed failed launch')
+    call assert_equal('failed',s:failed.state)
+    call assert_true(s:failed.pid>0 && !s:failed.terminal.forced)
+    call assert_match('launch',s:failed.terminal.diagnostic)
+    if empty(v:errors) | call add(s:checks,'failed-debug') | endif
   catch
     call add(v:errors, v:exception . ' at ' . v:throwpoint)
   finally

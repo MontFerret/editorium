@@ -17,7 +17,7 @@ common observable behavior across integrations.
 Prebuilt distributions are also available from [GitHub Releases](https://github.com/MontFerret/editorium/releases).
 
 The experimental **Vim** integration provides Ferret editing, asynchronous
-execution, runtime selection, and cancellation. The
+execution, runtime selection, and interactive debugging. The
 [Vim guide](extensions/vim/README.md) covers the static and runtime ZIPs.
 
 ## Features
@@ -37,12 +37,14 @@ See each editor's guide for its exact capabilities and compatibility.
 flowchart TD
     V["VS Code integration"] -->|LSP / execution / DAP| D["ferretd"]
     J["JetBrains integration"] -->|LSP / execution / DAP| D
+    VI["Vim integration"] -->|LSP / bridge execution and DAP| D
     D --> F["Local ferret runtime"]
     D <-->|Wire| W["Application-hosted runtime"]
 ```
 
 Vim runs a private `ferretd lsp` job for language intelligence. Its optional
-Go bridge connects to a private or independently managed execution daemon.
+Go bridge connects to a private or independently managed execution daemon
+and starts a managed debug adapter per launch.
 Static Vim editing runs inside Vim.
 [ferretd](https://github.com/MontFerret/ferretd) provides the language and
 runtime interfaces; Editorium adapts them to native editor APIs. Shared

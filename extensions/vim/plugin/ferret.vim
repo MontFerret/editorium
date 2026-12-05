@@ -40,3 +40,34 @@ augroup ferret_language
   autocmd ColorScheme * if exists('*ferret#presentation#colors') | call ferret#presentation#colors() | endif
   autocmd VimLeavePre * if exists('*ferret#language#stop') | call ferret#language#stop() | endif
 augroup END
+
+command! -bang FerretDebug call ferret#debug#launch(<bang>0)
+command! FerretContinue call ferret#debug#control('continue')
+command! FerretPause call ferret#debug#control('pause')
+command! FerretStepInto call ferret#debug#control('stepIn')
+command! FerretStepOver call ferret#debug#control('next')
+command! FerretStepOut call ferret#debug#control('stepOut')
+command! FerretStop call ferret#debug#control('stop')
+command! FerretBreakpoint call ferret#breakpoint#toggle()
+command! FerretClearBreakpoints call ferret#breakpoint#clear()
+command! FerretBreakpoints call ferret#breakpoint#list()
+command! FerretStack call ferret#debug#view('stack')
+command! FerretVariables call ferret#debug#view('variables')
+command! FerretWatches call ferret#debug#view('watches')
+command! -nargs=+ FerretWatch call ferret#debug#watch(<q-args>)
+command! -nargs=+ FerretEvaluate call ferret#debug#evaluate(<q-args>)
+
+for s:command in ['Debug', 'Continue', 'Pause', 'StepOver', 'StepInto', 'StepOut', 'Stop', 'Breakpoint', 'Stack', 'Variables', 'Watches']
+  execute 'nnoremap <silent> <Plug>(Ferret' . s:command . ') <Cmd>Ferret' . s:command . '<CR>'
+endfor
+unlet s:command
+
+augroup ferret_debug
+  autocmd!
+  autocmd BufReadPost,BufFilePost *.fql if exists('*sign_place') | call ferret#breakpoint#restore(str2nr(expand('<abuf>'))) | endif
+  autocmd BufWritePost,BufUnload *.fql if exists('*ferret#breakpoint#capture') | call ferret#breakpoint#capture(str2nr(expand('<abuf>'))) | endif
+  autocmd TextChanged,TextChangedI,BufWritePost *.fql if exists('*ferret#debug#changed') | call ferret#debug#changed(bufnr()) | endif
+  autocmd BufDelete,BufWipeout * if exists('*ferret#debug#close_source') | call ferret#debug#close_source(str2nr(expand('<abuf>'))) | endif
+  autocmd BufWinLeave * if exists('b:ferret_debug_view') | call ferret#debug#dismiss(bufnr()) | endif
+  autocmd ColorScheme * if exists('*ferret#breakpoint#colors') | call ferret#breakpoint#colors() | endif
+augroup END

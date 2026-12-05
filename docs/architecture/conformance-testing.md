@@ -4,8 +4,8 @@ The shared conformance suite covers language, debugging, execution, and runtime 
 
 The [runtime-aware language investigation](runtime-aware-language-analysis.md) exercises language requests and selected-runtime execution in the same editor session. It records the current behavior and the proposed regression cases for adopting runtime metadata.
 
-The experimental Vim integration qualifies the shared language, runtime, and
-Run cases in console Vim. Its dedicated CI report also checks native tests and
+The experimental Vim integration qualifies the shared language, runtime, execution, and
+debugger cases in console Vim. Its dedicated CI report also checks native tests and
 installed static and runtime ZIPs.
 
 The original 44-contract audit covered commit `66f68f1`. Its native test references remain in the inventory below. The debugger and language qualification records identify the builds and hosts used for shared testing.
@@ -72,17 +72,18 @@ lists, and semantic text properties and reads the actual buffers and run
 observations. The runner provides the pinned executable and Wire fixtures,
 checks process exits, and verifies Wire release receipts. Installed tests open
 the downloaded ZIPs in isolated package directories and record the ZIP digest,
-candidate, bundled language feature and cleanup checks, local Run, and Wire
-cancellation.
+candidate, bundled language feature and cleanup checks, local Run, Wire
+cancellation, and successful, stopped and failed debugger sessions.
 
-Vim requires all eleven shared language contracts, runtime catalog and
-configuration behavior, and execution through both native and Wire runtimes. Run-only scenarios
-exercise the Run parts of mixed Run and Debug contracts. The catalog retry
-case drives a one-time transport failure through a Vim-only test proxy that
-forwards to the same live pinned daemon. A native language fixture controls
-publication and response order for race regressions. Both fixtures stay in
-test infrastructure. Debugger contracts remain planned, and Vim has no
-accepted shared coverage gaps.
+Vim requires the shared language, runtime, execution and debugger contracts,
+including mixed Run and Debug operations, Wire provider pagination and host
+loss. Its Vim-only transport fixtures inject a catalog failure on the live
+daemon and delay a genuine page response across stops. The driver operates
+production commands, signs and scratch-buffer rows. For inspection cancellation
+the Wire fixture holds the provider request while Vim dismisses the view.
+The runner checks interruption, provider read counts and subsequent inspection.
+The Vim profile has no accepted shared coverage gaps. Desktop gap decisions
+retain their editor-specific policy.
 
 The profile remains experimental. Its dedicated PR report includes the
 Linux amd64, macOS arm64, and Windows amd64 workers. Focused static
@@ -173,8 +174,15 @@ The IDs below identify the 44 behavioral contracts. Each linked test points to t
 | `debugger.lazy-pages` — collapsed values avoid eager child reads and expansion retrieves bounded pages | Editor [first two ranges on both runtimes][v-page] | Editor [two watch pages][j-watch] and [collapsed inline member][j-inline], Component [provider reads][j-reads] | `debugger.lazy-pages.wire` compares native page observations with provider reads. `debugger.lazy-pages.local` uses FQL arrays and buffered datasets. |
 | `debugger.unknown-size` — an unknown count allows traversal through the final child | Editor [named continuation with 103 children][v-groups] | Platform [unknown indexed continuation][j-unknown], Component [actual Wire handles][j-groups] | Shared in `debugger.unknown-size` for exact traversal of named and indexed views with 103 children. |
 | `debugger.stale-inspection` — a late page from an earlier stop cannot replace current children | Editor [held replies and rendered 777][v-stale] | Editor [old callback after step][j-watch], Platform [queued response after stop replacement][j-late] | `debugger.stale-inspection` holds a real reply across a replacement stop and observes the current tree after release. |
-| `debugger.cancel-inspection` — cancellation of outstanding reads leaves a usable current session | Unit [targeted cancel forwarding][v-cancel-page] | Component [held and queued pages cancelled with zero reads][j-cancel-page] | Shared qualification remains open. Existing tests cover targeted cancel forwarding, provider interruption, and continued use below the native gesture boundary. |
+| `debugger.cancel-inspection` — cancellation of outstanding reads leaves a usable current session | Unit [targeted cancel forwarding][v-cancel-page] | Component [held and queued pages cancelled with zero reads][j-cancel-page] | Vim requires the shared native cancellation case. The desktop profiles retain their approved gap and native evidence. |
 | `debugger.suspended-host-loss` — losing the application terminates suspended Debug with an error | Editor [passive loss with active siblings][v-loss] | Component [loss while suspended][j-loss] | Shared in `debugger.suspended-host-loss` for passive failure, OS adapter exit, explicit Reload, a replacement launch, and no replay. |
+
+The Vim driver exercises the debugger contracts above through production Vim
+commands, rendered rows, source positions and editor-owned signs. Shared
+`debugger.live-breakpoints` replaces breakpoints while suspended and
+`debugger.exception` checks the terminal runtime error. The installed archive
+exercises independent debugger sessions against one Wire host.
+[Vim driver](../../extensions/vim/test/debug_driver.vim) · [Native and installed debugger checks](../../extensions/vim/test/debug_native.vim) · [Architecture and parity](vim-debugger.md)
 
 ### Differences that affect interpretation
 

@@ -33,6 +33,18 @@ type catalog struct {
 	Entries []client.RuntimeDescriptor `json:"entries"`
 }
 
+func (c catalog) selected(name string) (client.RuntimeDescriptor, error) {
+	if name == "" {
+		name = c.Default
+	}
+	for _, entry := range c.Entries {
+		if entry.Name == name {
+			return entry, nil
+		}
+	}
+	return client.RuntimeDescriptor{}, fmt.Errorf("selected runtime %q is unavailable; choose an entry with :FerretRuntimes", name)
+}
+
 type processStatus struct {
 	Mode   string
 	Config string
@@ -46,10 +58,13 @@ type runtime struct {
 	cancel context.CancelFunc
 	work   sync.WaitGroup
 
-	mu     sync.Mutex
-	active map[int]*run
-	reload bool
-	turn   chan struct{}
+	mu           sync.Mutex
+	active       map[int]*run
+	debug        map[int]*debugSession
+	adapters     []processStatus
+	debugCleanup error
+	reload       bool
+	turn         chan struct{}
 
 	applied *configuration
 	daemon  *daemon
@@ -61,7 +76,7 @@ func newRuntime(out *output) *runtime {
 	ctx, cancel := context.WithCancel(context.Background())
 	turn := make(chan struct{})
 	close(turn)
-	return &runtime{out: out, ctx: ctx, cancel: cancel, active: make(map[int]*run), turn: turn}
+	return &runtime{out: out, ctx: ctx, cancel: cancel, active: make(map[int]*run), turn: turn, debug: make(map[int]*debugSession)}
 }
 
 // Only the request reader allocates turns. A run releases its turn after
@@ -75,6 +90,10 @@ func (m *runtime) queueDiscovery() (<-chan struct{}, func()) {
 
 func (m *runtime) dispatch(r request) {
 	switch r.Method {
+	case "debug.launch":
+		m.startDebug(r)
+	case "debug.command":
+		m.debugCommand(r)
 	case "run":
 		m.startRun(r)
 	case "cancel":
@@ -108,7 +127,7 @@ func (m *runtime) dispatchCatalog(r request) {
 	replacing := r.Method == "reload"
 	if replacing {
 		m.mu.Lock()
-		if len(m.active) > 0 || m.reload {
+		if len(m.active) > 0 || len(m.debug) > 0 || m.reload {
 			m.mu.Unlock()
 			m.out.reply(r.ID, nil, errors.New("Reload blocked while a Ferret run or reload is active"))
 			return
@@ -126,6 +145,14 @@ func (m *runtime) dispatchCatalog(r request) {
 			if current := m.process(); current.PID != 0 {
 				processes = append(processes, current)
 			}
+			m.mu.Lock()
+			processes = append(processes, m.adapters...)
+			for _, session := range m.debug {
+				if session.process.PID > 0 {
+					processes = append(processes, session.process)
+				}
+			}
+			m.mu.Unlock()
 			result = processes
 		} else {
 			_, result, err = m.discover(config, replacing)
@@ -283,7 +310,7 @@ func (m *runtime) close() error {
 	}
 	m.mu.Unlock()
 	m.work.Wait()
-	return m.retire(false)
+	return errors.Join(m.retire(false), m.debugCleanup)
 }
 
 func fingerprint(path string) ([32]byte, error) {
@@ -300,7 +327,7 @@ func fingerprint(path string) ([32]byte, error) {
 }
 
 func canonicalFile(path string) (string, error) {
-	value, err := filepath.EvalSymlinks(path)
+	value, err := physicalPath(path)
 	if err != nil {
 		return "", err
 	}
@@ -315,7 +342,7 @@ func canonicalFile(path string) (string, error) {
 }
 
 func canonicalDirectory(path string) (string, error) {
-	value, err := filepath.EvalSymlinks(path)
+	value, err := physicalPath(path)
 	if err != nil {
 		return "", err
 	}

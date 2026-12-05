@@ -16,7 +16,7 @@ directory. See |packages| and |'packpath'|. A checkout can also be added to
 Vim 9.x supports static editing. Analysis and execution also need +job,
 +channel, and +timers. Semantic highlighting uses +textprop and the current
 color scheme. Runtime ZIPs include the Ferret bridge and ferretd. The bridge
-starts on the first Run or catalog request. Eligible local files start a
+starts on the first Run, Debug or catalog request. Eligible local files start a
 separately owned ferretd language job.
 
 LANGUAGE FEATURES                                         *ferret-language*
@@ -92,6 +92,79 @@ COMMANDS                                                 *ferret-commands*
 
 Optional mapping targets are <Plug>(FerretRun), <Plug>(FerretCancel) and
 <Plug>(FerretOutput). Map them in your vimrc to keys of your choice.
+
+DEBUGGER                                                     *ferret-debug*
+
+Use a runtime ZIP, Vim +signs, and managed runtime settings. For a first
+session, save this program and place the cursor on its RETURN line: >fql
+
+    LET items = [{value: 41}]
+    RETURN items[0].value + 1
+<
+Run |:FerretBreakpoint| then |:FerretDebug|. Open |:FerretVariables| and
+expand Locals, items and its first child with Enter. Evaluate items[0].value
+to see 41. Use |:FerretContinue| and |:FerretOutput| to see the result 42.
+
+                                                            *:FerretDebug*
+:FerretDebug[!]     Debug the saved file using Run's runtime and settings.
+                    The bang authorizes a normal write of this buffer.
+                    Set b:ferret_debug.stop_on_entry for an initial stop.
+                    After termination, start a fresh session with this command.
+                                                       *:FerretBreakpoint*
+:FerretBreakpoint   Toggle an unconditional line breakpoint. The sign becomes
+                    verified when the adapter confirms it.
+                                                      *:FerretBreakpoints*
+:FerretBreakpoints  List requested and confirmed locations. Use t on a row
+                    to enable or disable the breakpoint.
+                                                 *:FerretClearBreakpoints*
+:FerretClearBreakpoints
+                    Remove all breakpoint definitions.
+                                                         *:FerretContinue*
+:FerretContinue     Resume the suspended program.
+                                                            *:FerretPause*
+:FerretPause        Ask a running program to suspend.
+                                                         *:FerretStepOver*
+:FerretStepOver     Step to the next source position.
+                                                         *:FerretStepInto*
+:FerretStepInto     Step into the next supported call.
+                                                          *:FerretStepOut*
+:FerretStepOut      Step out of the current frame.
+                                                             *:FerretStop*
+:FerretStop         Terminate this session and release its adapter.
+                                                            *:FerretStack*
+:FerretStack        Select a suspended frame with Enter. Its source and
+                    variables follow selection. The sign marks execution.
+                                                        *:FerretVariables*
+:FerretVariables    Expand scopes and typed values with Enter. Select More…
+                    or Previous page to move through bounded child pages.
+                                                            *:FerretWatch*
+:FerretWatch {expr} Add a workspace watch and open the watch tree.
+                                                          *:FerretWatches*
+:FerretWatches      Open watches. Enter expands a value and d removes a watch.
+                                                         *:FerretEvaluate*
+:FerretEvaluate {expr}
+                    Evaluate once in the selected frame. The adapter supplies
+                    the value or diagnostic. Results expire on resume.
+
+Debugger splits are scratch buffers. Use q or :close to dismiss one.
+Dismissal cancels pending inspection for that view. Use the view command to
+reopen it. Run controls from the owning source or a session split. Wiping the
+source requests Stop. Editing a source that was launched hides its execution
+marker if the text has changed. After runtime loss, inspect |:FerretOutput|
+and |:messages|, restore the runtime, and launch again. Apply configuration
+changes with |:FerretReload| once other operations finish.
+
+Watch and breakpoint definitions last for the Vim session. To save them
+across restarts, enable uppercase globals in |'viminfo'|. Optional mappings
+use <Plug>(FerretDebug), <Plug>(FerretBreakpoint), or the same form for each
+execution control and the Stack, Variables and Watches commands. For example: >
+
+    nmap <leader>db <Plug>(FerretBreakpoint)
+    nmap <leader>dd <Plug>(FerretDebug)
+<
+External daemon registrations support Run. Debug requires managed settings
+because the pinned adapter has no external workspace attachment operation.
+See MontFerret/ferretd issue 41.
 
 CONFIGURATION                                              *ferret-config*
 

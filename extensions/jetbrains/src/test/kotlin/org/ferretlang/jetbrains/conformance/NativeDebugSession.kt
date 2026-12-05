@@ -82,6 +82,12 @@ internal class NativeDebugSession(
                 breakpoints.add(manager.breakpointManager.addLineBreakpoint(type, source.url, line.asInt, null))
             }
         }
+        if (args.get("live")?.asBoolean == true) {
+            val active = requireNotNull(session)
+            await("verified live replacement") {
+                breakpoints.all { active.getBreakpointPresentation(it)?.icon == XDebuggerUtilImpl.getVerifiedIcon(it) }
+            }
+        }
         return emptyMap()
     }
 

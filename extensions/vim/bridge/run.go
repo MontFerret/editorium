@@ -135,16 +135,11 @@ func (m *runtime) execute(op *run, input runInput, done func()) terminal {
 	if err != nil {
 		return failure("connection", err)
 	}
-	name := input.Runtime
-	if name == "" {
-		name = catalog.Default
+	descriptor, err := catalog.selected(input.Runtime)
+	if err != nil {
+		return failure("configuration", err)
 	}
-	for _, runtime := range catalog.Entries {
-		if runtime.Name == name {
-			return m.invoke(op, input, d, snapshot, runtime, root, rel, saved)
-		}
-	}
-	return failure("configuration", fmt.Errorf("selected runtime %q is unavailable; choose an entry with :FerretRuntimes", name))
+	return m.invoke(op, input, d, snapshot, descriptor, root, rel, saved)
 }
 
 func samePath(left, right string) bool {
@@ -343,7 +338,7 @@ func acquisitionID() string {
 func verifySource(path string, saved [32]byte) error {
 	current, err := fingerprint(path)
 	if current != saved || err != nil {
-		return errors.Join(errors.New("saved source changed during Run preparation; run it again"), err)
+		return errors.Join(errors.New("saved source changed during launch preparation; launch it again"), err)
 	}
 	return nil
 }

@@ -41,12 +41,14 @@ type Exception struct {
 }
 
 type Policy struct {
-	Default       Requirement
-	DefaultReason string
-	Reasons       map[string]string
-	Requirements  map[string]Requirement
-	Exceptions    []Exception
-	RunOnly       bool
+	Default                      Requirement
+	DefaultReason                string
+	Reasons                      map[string]string
+	Requirements                 map[string]Requirement
+	Exceptions                   []Exception
+	RunOnly                      bool
+	CatalogRetry                 bool
+	NativeInspectionCancellation bool
 }
 
 const inventory = "docs/architecture/conformance-testing.md"
@@ -291,6 +293,10 @@ func scenarioRequirement(scenario Case, policy Policy) Requirement {
 
 func scenarioInapplicableReason(scenario Case, policy Policy) string {
 	switch {
+	case scenario.ID == "runtime.retry" && (policy.CatalogRetry || policy.RunOnly):
+		return ""
+	case scenario.ID == "debugger.cancel-inspection" && !policy.NativeInspectionCancellation:
+		return "native inspection cancellation is covered by the existing editor qualification policy"
 	case scenario.runCoverage == runAndDebugCoverage && policy.RunOnly:
 		return "scenario requires debugger support"
 	case scenario.runCoverage == runOnlyCoverage && !policy.RunOnly:

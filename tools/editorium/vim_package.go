@@ -21,6 +21,7 @@ import (
 const vimPackageName = "ferret-vim"
 
 var vimRuntimeFiles = []string{
+	"autoload/ferret/breakpoint.vim", "autoload/ferret/debug.vim", "autoload/ferret/tree.vim",
 	"autoload/ferret/language.vim", "autoload/ferret/lsp.vim", "autoload/ferret/position.vim", "autoload/ferret/presentation.vim",
 	"autoload/ferret/rpc.vim", "autoload/ferret/runtime.vim", "autoload/ferret/text.vim", "doc/ferret.txt", "ftdetect/ferret.vim",
 	"ftplugin/ferret.vim", "plugin/ferret.vim", "syntax/ferret.vim",
@@ -232,7 +233,7 @@ func testInstalledVim(ctx context.Context, root, directory string, files map[str
 			return buildErr
 		}
 		smoke, cancel := context.WithTimeout(ctx, 40*time.Second)
-		err = conformance.WireCancellationSmoke(smoke, binary, directory, "installed", run)
+		err = conformance.InstalledWireSmoke(smoke, binary, directory, "installed", run)
 		cancel()
 	}
 	result := struct {
@@ -250,7 +251,7 @@ func testInstalledVim(ctx context.Context, root, directory string, files map[str
 	}
 	expectedChecks := []string{"static"}
 	if metadata.Target != "" {
-		expectedChecks = []string{"cleanup", "language", "language-cleanup", "local-run", "static", "wire-cancel"}
+		expectedChecks = []string{"cleanup", "debug-startup-cancel", "failed-debug", "language", "language-cleanup", "local-debug", "local-run", "static", "wire-cancel", "wire-debug"}
 	}
 	if !slices.Equal(slices.Sorted(slices.Values(result.Checks)), expectedChecks) {
 		err = errors.Join(err, fmt.Errorf("installed Vim checks incomplete: %v", result.Checks))

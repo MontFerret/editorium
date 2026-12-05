@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -25,6 +26,9 @@ func debuggerCases() []Case {
 	loss.files = append(loss.files, dir+"recovered.fql")
 	loss = loss.observing("debugger.lifecycle", 1)
 	return []Case{
+		wire("cancel-inspection", []string{"debugger.cancel-inspection"}, dir+"stale.fql", debugCancelPage, "debug.inspection.expand", "debug.inspection.dismiss", "debug.evaluate"),
+		add("exception", []string{"debugger.evaluate", "debugger.control"}, false, dir+"exception.fql", debugException, "debug.evaluate"),
+		add("live-breakpoints", []string{"debugger.breakpoint", "debugger.control"}, false, dir+"control.fql", debugLiveBreakpoints).observing("debugger.breakpoint", 0),
 		wire("wire.completion", []string{"debugger.lifecycle", "debugger.breakpoint"}, "breakpoint-inspection.fql", debugWireCompletion).
 			observing("debugger.lifecycle", 0, 1).observing("debugger.breakpoint", 0),
 		add("frames-and-inspection", []string{"debugger.frames", "debugger.locals", "debugger.parameters", "debugger.evaluate", "debugger.nested"},
@@ -522,4 +526,82 @@ func debugHostLoss(s *debugSession) error {
 		return fmt.Errorf("recover after loss: %w", s.err)
 	}
 	return nil
+}
+
+func debugLiveBreakpoints(s *debugSession) error {
+	s.open("debugger/control.fql")
+	s.breakpoint(4)
+	s.launch(nil, 4, 5, false)
+	s.call("debug.breakpoints", map[string]any{"lines": []int{8}, "live": true}, nil)
+	s.step("continue", "breakpoint", 8)
+	s.finish("continue", "completed")
+	return s.err
+}
+
+func debugException(s *debugSession) error {
+	s.open("debugger/exception.fql")
+	s.breakpoint(1)
+	s.launch(map[string]any{"value": 5, "divisor": 0}, 1, 1, false)
+	s.step("continue", "exception", 1)
+	s.evaluate("numerator", "5")
+	s.finish("continue", "failed")
+	if s.err == nil {
+		s.require(s.current.End.ExitCode != nil && *s.current.End.ExitCode == 1 && s.current.End.Diagnostic != "", "missing exception exit or diagnostic: %+v", s.current.End)
+	}
+	return s.err
+}
+
+func debugCancelPage(s *debugSession) error {
+	s.startApp("A")
+	s.selectApp(false)
+	s.open("debugger/stale.fql")
+	s.breakpoint(1)
+	s.launch(nil, 1, 1, true)
+	if s.err != nil {
+		return s.err
+	}
+	op := runtimeSession{executionSession: executionSession{ctx: s.ctx, bridge: s.bridge, phase: s.phase, host: s.app.fixture}}
+	for _, action := range []string{"dismiss", "step", "stop"} {
+		if action != "dismiss" {
+			s.launch(nil, 1, 1, true)
+		}
+		row := s.row(s.scope("Locals"), "rows")
+		before := s.reads("before-" + action)
+		if s.err != nil {
+			return s.err
+		}
+		cursor := op.arm("variables")
+		args := s.args()
+		args["node"] = row.Handle
+		s.call("debug.inspection.expand", args, nil)
+		op.appEvent(s.app, cursor, "held", s.current.WireBinding, "variables")
+		if err := errors.Join(s.err, op.err); err != nil {
+			return err
+		}
+		switch action {
+		case "dismiss":
+			s.call("debug.inspection.dismiss", s.args(), nil)
+		case "step":
+			s.step("over", "step", 2)
+		case "stop":
+			s.finish("stop", "cancelled")
+		}
+		op.appEvent(s.app, cursor, "interrupted", s.current.WireBinding, "variables")
+		if err := errors.Join(s.err, op.err); err != nil {
+			return err
+		}
+		op.barrier("release", "variables")
+		s.require(s.reads("after-"+action) == before, "%s performed cancelled provider reads", action)
+		if action == "dismiss" {
+			fresh := s.row(s.scope("Locals"), "rows")
+			s.display(s.row(s.nativeChildren(fresh, "indexed").Rows, "0"), "Array(1)")
+		}
+		if action == "step" {
+			s.evaluate("rows[0]", "777")
+		}
+		if action != "stop" {
+			s.finish("stop", "cancelled")
+		}
+	}
+	return errors.Join(s.err, op.err)
 }

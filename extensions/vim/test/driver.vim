@@ -3,11 +3,20 @@ let s:operations = ['document.open', 'document.create', 'document.close', 'docum
       \ 'document.read', 'document.save', 'diagnostics', 'completion', 'completion.accept',
       \ 'hover', 'signature', 'symbols', 'definition', 'highlighting', 'format', 'configure', 'discover', 'select', 'runtime.reload',
       \ 'runtime.processes', 'execution.start', 'execution.stop']
+let s:operations += ['open','launch','breakpoint','locals','stop','debug.launch','debug.breakpoints','debug.bindings',
+      \ 'debug.scope','debug.control','debug.frames','debug.selectFrame','debug.evaluate','debug.expand','debug.capabilities',
+      \ 'debug.watch.add','debug.watch.read','debug.watch.remove','debug.inspection.start','debug.inspection.release',
+      \ 'debug.inspection.expand','debug.inspection.dismiss']
 let s:runs = {}
 let s:saved_revisions = {}
 let s:snapshots = {}
 let g:ferret = {'bridge_path': $EDITORIUM_VIM_BUILT, 'daemon_path': $FERRETD_TEST_PATH,
       \ 'workspace_root': $EDITORIUM_WORKSPACE}
+if $EDITORIUM_CASE ==# 'debugger.stale-inspection'
+  let $EDITORIUM_VIM_HELD_PAGE = getcwd() . '/held-page'
+  call mkdir($EDITORIUM_VIM_HELD_PAGE, '', 0700)
+  let g:ferret.bridge_path = $EDITORIUM_VIM_CATALOG_PROXY
+endif
 if $EDITORIUM_CASE ==# 'runtime.retry'
   let g:ferret.daemon_path = $EDITORIUM_VIM_CATALOG_PROXY
 endif
@@ -17,6 +26,9 @@ endif
 set hidden
 runtime plugin/ferret.vim
 execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/language_driver.vim')
+
+execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/debug_native.vim')
+execute 'source ' . fnameescape(expand('<sfile>:p:h') . '/debug_driver.vim')
 
 function! s:Snapshot(buffer) abort
   let path = fnamemodify(bufname(a:buffer), ':p')
@@ -160,6 +172,7 @@ function! s:Start(params) abort
 endfunction
 
 function! s:Drain() abort
+  call FerretVimDebugDrain(function('s:Emit'))
   for [name, pending] in items(s:runs)
     let record = ferret#runtime#observation(pending.id)
     if empty(record)
@@ -245,7 +258,7 @@ function! s:Dispatch(method, params) abort
     endif
     return {}
   endif
-  throw 'unknown Vim conformance operation: ' . a:method
+  return FerretVimDebugDrive(a:method,a:params,function('s:Emit'))
 endfunction
 
 try

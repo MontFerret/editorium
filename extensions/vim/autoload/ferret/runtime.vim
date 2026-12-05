@@ -86,22 +86,18 @@ function! s:Save(buffer, path) abort
   endif
 endfunction
 
-function! ferret#runtime#start(save, overrides) abort
+function! ferret#runtime#launch_input(save, overrides, verb) abort
   let source = bufnr()
   if &l:filetype !=# 'ferret' || &l:buftype !=# ''
-    throw 'Run requires a Ferret file buffer'
+    throw a:verb . ' requires a Ferret file buffer'
   endif
   let path = expand('%:p')
   if empty(path)
     throw 'Save the Ferret buffer to a .fql file first'
   endif
-  let previous = get(s:latest, source, {})
-  if !empty(previous) && has_key(s:runs, previous.id)
-    throw 'This Ferret file already has an active run'
-  endif
   if &l:modified
     if !a:save
-      throw 'Save this buffer with :w or use :FerretRun! to save and run'
+      throw 'Save this buffer with :w or use :Ferret' . a:verb . '! to save and ' . tolower(a:verb)
     endif
     call s:Save(source, path)
   endif
@@ -126,9 +122,12 @@ function! ferret#runtime#start(save, overrides) abort
         \ 'workspace': s:Path(workspace), 'workspaceSetting': workspace, 'bindings': bindings,
         \ 'runtime': get(settings, 'runtime', s:Selection(options)),
         \ 'workingDirectory': s:String(settings, 'working_directory')}
-  let id = ferret#rpc#next()
-  let record = {'id': id, 'source': source, 'path': path, 'bridge': bridge, 'admitted': 0,
-        \ 'revision': string(b:changedtick), 'state': 'starting', 'terminal': {}, 'output': get(previous, 'output', -1)}
+  return [bridge, params]
+endfunction
+
+function! ferret#runtime#submit(bridge, params, method, id, Callback) abort
+  let params = a:params
+  let id = a:id
   let directory = tempname()
   if !mkdir(directory, '', 0700)
     throw 'Could not create a private directory for the saved source'
@@ -137,16 +136,37 @@ function! ferret#runtime#start(save, overrides) abort
   let s:snapshots[id] = params.snapshot
   let sent = 0
   try
-    if writefile(readblob(path), params.snapshot) != 0
+    if writefile(readblob(params.path), params.snapshot) != 0
       throw 'Could not snapshot the saved Ferret source'
     endif
-    call ferret#rpc#send(bridge, id, 'run', params, function('s:RunReply', [id]))
+    if a:method ==# 'debug.launch'
+      call ferret#debug#check_snapshot(params.snapshot)
+    endif
+    call ferret#rpc#send(a:bridge, id, a:method, params, function('s:LaunchReply', [id, a:Callback]))
     let sent = 1
   finally
     if !sent
       call s:ReleaseSnapshot(id)
     endif
   endtry
+endfunction
+
+function! s:LaunchReply(id, Callback, result, error) abort
+  call s:ReleaseSnapshot(a:id)
+  call call(a:Callback, [a:result, a:error])
+endfunction
+
+function! ferret#runtime#start(save, overrides) abort
+  let source = bufnr()
+  let previous = get(s:latest, source, {})
+  if !empty(previous) && has_key(s:runs, previous.id)
+    throw 'This Ferret file already has an active run'
+  endif
+  let [bridge, params] = ferret#runtime#launch_input(a:save, a:overrides, 'Run')
+  let id = ferret#rpc#next()
+  let record = {'id': id, 'source': source, 'path': params.path, 'bridge': bridge, 'admitted': 0,
+        \ 'revision': string(b:changedtick), 'state': 'starting', 'terminal': {}, 'output': get(previous, 'output', -1)}
+  call ferret#runtime#submit(bridge, params, 'run', id, function('s:RunReply', [id]))
   let s:runs[id] = record
   let s:latest[source] = record
   let s:last = record
@@ -167,7 +187,6 @@ function! s:ReleaseSnapshot(id) abort
 endfunction
 
 function! s:RunReply(id, result, error) abort
-  call s:ReleaseSnapshot(a:id)
   if !empty(a:error)
     call s:Finish(a:id, {'outcome': 'failed', 'kind': 'connection', 'text': a:error})
   endif
@@ -429,6 +448,9 @@ endfunction
 
 function! ferret#runtime#output() abort
   let record = s:Current()
+  if exists('*ferret#debug#output') && ferret#debug#output(get(record, 'id', 0))
+    return
+  endif
   if empty(record)
     let record = s:last
   endif

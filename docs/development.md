@@ -133,6 +133,12 @@ Do not duplicate an owning layer's behavior in a consumer. If generic tooling
 needs editor-specific behavior, extend the integration abstraction instead of
 adding scattered editor-name conditionals.
 
+For Vim debugger changes, run `make test vim SUITE=native` and
+`make test vim SUITE=conformance CASE=debugger`. The full conformance suite
+also exercises shared runtime transitions, concurrent Run/Debug, and language
+features. Verify both the portable ZIP and the target-specific installed ZIP.
+[Debugger architecture](architecture/vim-debugger.md) · [Vim package commands](../extensions/vim/README.md#development-and-verification)
+
 ## Monorepo command discipline
 
 GNU Make is the documented public interface for normal repository operations.

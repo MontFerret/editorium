@@ -87,7 +87,11 @@ function! s:Receive(epoch, channel, line) abort
       let Callback = remove(s:pending, packet.id)
       call call(Callback, [get(packet, 'result', v:null), get(packet, 'error', '')])
     elseif has_key(packet, 'event')
-      call ferret#runtime#event(packet)
+      if packet.event =~# '^debug\.'
+        call ferret#debug#event(packet)
+      else
+        call ferret#runtime#event(packet)
+      endif
     endif
   catch
     let s:diagnostic = v:exception
@@ -120,6 +124,7 @@ function! s:Closed(epoch, channel) abort
   endfor
   if !s:ending
     call ferret#runtime#disconnected(message)
+    if exists('*ferret#debug#disconnected') | call ferret#debug#disconnected(message) | endif
   endif
 endfunction
 
@@ -137,10 +142,13 @@ function! ferret#rpc#shutdown() abort
   let job = s:job
   let channel = job_getchannel(job)
   try
+    " An unpublished DAP launch may still own a 30-second Wire allocation.
+    " Allow its remaining allocation, acknowledgment, reap, and daemon close.
+    let timeout = exists('*ferret#debug#starting') && ferret#debug#starting() ? 45 : 25
     call s:Send(ferret#rpc#next(), 'shutdown', {}, function('s:ShutdownReply'))
     call ch_close_in(channel)
     let start = reltime()
-    while job_status(job) ==# 'run' && reltimefloat(reltime(start)) < 25
+    while job_status(job) ==# 'run' && reltimefloat(reltime(start)) < timeout
       sleep 10m
     endwhile
     if job_status(job) ==# 'run'
