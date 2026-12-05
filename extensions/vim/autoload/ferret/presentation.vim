@@ -19,17 +19,6 @@ function! s:MarkGroups() abort
   endfor
 endfunction
 
-function! s:Point(lines, position) abort
-  let row = a:position.line
-  if row == len(a:lines) && a:position.character == 0
-    return [row, strlen(a:lines[-1]) + 1]
-  endif
-  if row < 0 || row >= len(a:lines)
-    throw 'Ferret: diagnostic position is outside the buffer'
-  endif
-  return [row + 1, ferret#text#byte(a:lines[row], a:position.character) + 1]
-endfunction
-
 function! s:ListRevision(window, id) abort
   let value = getloclist(a:window, {'id': a:id, 'changedtick': 0})
   return get(value, 'id', 0) == a:id ? get(value, 'changedtick', -1) : -1
@@ -57,19 +46,18 @@ function! s:UpdateLists(buffer, entries) abort
   endfor
 endfunction
 
-function! ferret#presentation#diagnostics(buffer, diagnostics) abort
+function! ferret#presentation#diagnostics(buffer, positions, diagnostics) abort
   if exists('*sign_unplace')
     call sign_unplace('ferret-diagnostics', {'buffer': a:buffer})
   endif
   let entries = []
   if !empty(a:diagnostics)
-    let lines = getbufline(a:buffer, 1, '$')
     if exists('*sign_place')
       call s:MarkGroups()
     endif
     for diagnostic in a:diagnostics
-      let [lnum, col] = s:Point(lines, diagnostic.range.start)
-      let [end_lnum, end_col] = s:Point(lines, diagnostic.range.end)
+      let [lnum, col] = ferret#position#point(a:positions, diagnostic.range.start.line, diagnostic.range.start.character)
+      let [end_lnum, end_col] = ferret#position#point(a:positions, diagnostic.range.end.line, diagnostic.range.end.character)
       let severity = get(diagnostic, 'severity', 0)
       let type = get(s:signs, severity > 0 ? severity - 1 : 4, '')
       call add(entries, {'bufnr': a:buffer, 'lnum': lnum, 'col': col, 'end_lnum': end_lnum,
@@ -114,7 +102,7 @@ function! ferret#presentation#clear_tokens(buffer) abort
   endif
 endfunction
 
-function! ferret#presentation#tokens(buffer, data, legend) abort
+function! ferret#presentation#tokens(buffer, positions, data, legend) abort
   if !has('textprop')
     return
   endif
@@ -125,23 +113,21 @@ function! ferret#presentation#tokens(buffer, data, legend) abort
   if len(a:data) % 5 != 0
     throw 'Ferret: invalid semantic token data'
   endif
-  let lines = getbufline(a:buffer, 1, '$')
   let grouped = {}
-  let lnum = 1
+  let line = 0
   let character = 0
   for index in range(0, len(a:data) - 5, 5)
     let [delta, start, length, kind; _] = a:data[index : index + 4]
-    let lnum += delta
+    let line += delta
     let character = delta == 0 ? character + start : start
     let name = get(a:legend, kind, '')
     if has_key(s:semantic, name) && length > 0
-      let line = lines[lnum - 1]
-      let first = ferret#text#byte(line, character) + 1
-      let last = ferret#text#byte(line, character + length) + 1
+      let first = ferret#position#point(a:positions, line, character)
+      let last = ferret#position#point(a:positions, line, character + length)
       if !has_key(grouped, name)
         let grouped[name] = []
       endif
-      call add(grouped[name], [lnum, first, lnum, last])
+      call add(grouped[name], first + last)
     endif
   endfor
   call ferret#presentation#clear_tokens(a:buffer)
@@ -218,13 +204,10 @@ function! ferret#presentation#info(context, method, result) abort
 endfunction
 
 function! ferret#presentation#jump(context, position) abort
-  let line = getbufline(a:context.buffer, a:position.line + 1)
-  if !empty(line)
-    let col = ferret#text#byte(line[0], a:position.character) + 1
-    normal! m'
-    call cursor(a:position.line + 1, col)
-    normal! zv
-  endif
+  let point = ferret#position#point(a:context.positions, a:position.line, a:position.character)
+  normal! m'
+  call cursor(point)
+  normal! zv
 endfunction
 
 function! s:Symbols(symbols, depth, labels, points) abort
@@ -235,13 +218,22 @@ function! s:Symbols(symbols, depth, labels, points) abort
   endfor
 endfunction
 
-function! s:Choose(context, points, popup, choice) abort
-  if get(s:popups, a:context.buffer, 0) == a:popup
-    call remove(s:popups, a:context.buffer)
-  endif
+function! s:Choose(context, points, choice) abort
   if a:choice > 0 && a:choice <= len(a:points) && ferret#language#current(a:context)
     call ferret#presentation#jump(a:context, a:points[a:choice - 1])
   endif
+endfunction
+
+function! s:PopupChoice(context, points, popup, choice) abort
+  if get(s:popups, a:context.buffer, -1) == a:popup
+    call remove(s:popups, a:context.buffer)
+    call s:Choose(a:context, a:points, a:choice)
+  endif
+endfunction
+
+function! s:InputChoice(context, points, labels) abort
+  let choice = inputlist(['Ferret symbols'] + map(copy(a:labels), {i, v -> (i + 1) . '. ' . v}))
+  call s:Choose(a:context, a:points, choice)
 endfunction
 
 function! ferret#presentation#outline(context, result) abort
@@ -255,10 +247,9 @@ function! ferret#presentation#outline(context, result) abort
   call ferret#presentation#dismiss(a:context.buffer)
   if exists('*popup_menu')
     let s:popups[a:context.buffer] = popup_menu(labels, {'title': 'Ferret symbols',
-          \ 'callback': function('s:Choose', [a:context, points]), 'mapping': 0})
+          \ 'callback': function('s:PopupChoice', [a:context, points]), 'mapping': 0})
   else
-    let choice = inputlist(['Ferret symbols'] + map(copy(labels), {i, v -> (i + 1) . '. ' . v}))
-    call s:Choose(a:context, points, 0, choice)
+    call s:InputChoice(a:context, points, labels)
   endif
 endfunction
 
@@ -269,8 +260,8 @@ function! ferret#presentation#format(context, text, edits) abort
   let text = a:text
   let last = strlen(text)
   for edit in reverse(copy(a:edits))
-    let start = ferret#text#offset(a:text, edit.range.start)
-    let end = ferret#text#offset(a:text, edit.range.end)
+    let start = ferret#position#offset(a:context.positions, edit.range.start)
+    let end = ferret#position#offset(a:context.positions, edit.range.end)
     if start > end || end > last
       throw 'Ferret: formatting returned overlapping or unordered edits'
     endif

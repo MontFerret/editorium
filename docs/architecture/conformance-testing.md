@@ -893,6 +893,10 @@ The project-closing listener asks the native LSP manager to stop Ferret clients
 while the project's analyzer is available. The lifecycle case independently
 observes the server process exit.
 
+For Windows signature help and File Structure navigation, dispatch **JetBrains
+validation** with profile `language-insight-windows`. It runs both shared cases,
+checks their results against the selected commit, and retains the native traces.
+
 **Promotion and releases.** Record both complete hosted runs and a read-only
 release-profile rehearsal in the maintainer decision. Only a maintainer enables
 the catalog's enforcement setting and selects the existing conformance check

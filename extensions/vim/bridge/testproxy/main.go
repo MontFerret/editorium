@@ -80,7 +80,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	var err error
-	if len(os.Args) == 2 && os.Args[1] == "lsp" {
+	if len(os.Args) == 2 && os.Args[1] == "block-vim" {
+		// Called through Vim's synchronous system() while the peer has replies ready.
+		err = os.WriteFile("editor-blocked", nil, 0o600)
+		if err == nil {
+			time.Sleep(8500 * time.Millisecond)
+		}
+	} else if len(os.Args) == 2 && os.Args[1] == "lsp" {
 		err = languageFixture(os.Stdin, os.Stdout)
 	} else {
 		err = serve(ctx)

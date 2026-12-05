@@ -62,7 +62,11 @@ internal class NativeLanguageDriver(
     private var next = 0
     private var closed = false
     private val trace = NativeDiagnosticPublication()
-    private val insight = NativeLanguageInsight(project)
+    private val insight = NativeLanguageInsight(project) { file ->
+        val client = requireNotNull(publications[file]).first
+        check(client in clientManager.getClients(FerretLspIntegrationProvider::class.java))
+        requireNotNull(client.getDocumentIdentifier(file)).uri
+    }
 
     init {
         clientManager.addListener(

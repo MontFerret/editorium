@@ -25,18 +25,34 @@ function! ferret#lsp#notify(method, params) abort
   call s:Send({'method': a:method, 'params': a:params})
 endfunction
 
+" An overdue Vim timer can run before a channel callback that was ready while
+" a shell command blocked the editor. Allow a responsive event-loop turn first.
+function! ferret#lsp#watch(Callback) abort
+  let watch = {}
+  let watch.timer = timer_start(8000, function('s:Confirm', [watch, a:Callback, []]))
+  return watch
+endfunction
+
+function! s:Confirm(watch, Callback, since, timer) abort
+  if empty(a:since) || reltimefloat(reltime(a:since)) > 0.2
+    let a:watch.timer = timer_start(50, function('s:Confirm', [a:watch, a:Callback, reltime()]))
+  else
+    call a:Callback(a:timer)
+  endif
+endfunction
+
 function! ferret#lsp#request(method, params, Callback) abort
   if len(s:pending) >= s:max_pending && !(s:closing && a:method ==# 'shutdown')
     return 0
   endif
   let s:next += 1
   let id = s:next
-  let timer = timer_start(8000, function('s:Timeout', [s:generation, id, a:method]))
-  let s:pending[id] = {'callback': a:Callback, 'timer': timer}
+  let watch = ferret#lsp#watch(function('s:Timeout', [s:generation, id, a:method]))
+  let s:pending[id] = {'callback': a:Callback, 'watch': watch}
   try
     call s:Send({'id': id, 'method': a:method, 'params': a:params})
   catch
-    call timer_stop(timer)
+    call timer_stop(watch.timer)
     call remove(s:pending, id)
     throw 'Ferret language server request failed: ' . v:exception
   endtry
@@ -56,7 +72,7 @@ function! ferret#lsp#cancel(id) abort
 endfunction
 
 function! s:Timeout(generation, id, method, timer) abort
-  if a:generation == s:generation && has_key(s:pending, a:id)
+  if a:generation == s:generation && has_key(s:pending, a:id) && s:pending[a:id].watch.timer == a:timer
     call s:Fail('Ferret language server timed out on ' . a:method)
   endif
 endfunction
@@ -73,7 +89,7 @@ function! s:Receive(generation, channel, packet) abort
     endif
   elseif has_key(a:packet, 'id') && has_key(s:pending, a:packet.id)
     let request = remove(s:pending, a:packet.id)
-    call timer_stop(request.timer)
+    call timer_stop(request.watch.timer)
     if type(request.callback) == v:t_func
       let error = has_key(a:packet, 'error') ? get(a:packet.error, 'message', 'Language server error') : ''
       call request.callback(get(a:packet, 'result', v:null), error)
@@ -116,7 +132,7 @@ endfunction
 function! s:Reset() abort
   let s:generation += 1
   for request in values(s:pending)
-    call timer_stop(request.timer)
+    call timer_stop(request.watch.timer)
   endfor
   let s:pending = {}
   let s:capabilities = {}

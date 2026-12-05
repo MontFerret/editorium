@@ -1,16 +1,58 @@
+" The shared driver uses UTF-16 columns on physical editor lines.
+function! s:Character(line, byte) abort
+  if a:byte < 0 || a:byte > strlen(a:line)
+    throw 'Ferret: invalid byte column'
+  endif
+  let character = 0
+  let prefix = str2list(strpart(a:line, 0, a:byte))
+  if byteidxcomp(a:line, len(prefix)) != a:byte
+    throw 'Ferret: byte column splits a character'
+  endif
+  for codepoint in prefix
+    let character += codepoint > 0xffff ? 2 : 1
+  endfor
+  return character
+endfunction
+
+function! s:Byte(line, character) abort
+  let remaining = a:character
+  let index = 0
+  for codepoint in str2list(a:line)
+    if remaining <= 0
+      break
+    endif
+    let remaining -= codepoint > 0xffff ? 2 : 1
+    let index += 1
+  endfor
+  if remaining != 0
+    throw 'Ferret: UTF-16 column is outside the line or splits a character'
+  endif
+  return byteidxcomp(a:line, index)
+endfunction
+
+function! FerretVimOffset(text, position) abort
+  let lines = split(a:text, "\n", 1)
+  let line = a:position.line
+  if line < 0 || line >= len(lines)
+    throw 'Ferret: source line is outside the document'
+  endif
+  let start = line == 0 ? 0 : strlen(join(lines[: line - 1], "\n")) + 1
+  return start + s:Byte(lines[line], a:position.character)
+endfunction
+
 function! FerretVimPosition(buffer, position) abort
   let text = getbufline(a:buffer, a:position.line + 1)
-  return [a:position.line + 1, ferret#text#byte(get(text, 0, ''), a:position.column) + 1]
+  return [a:position.line + 1, s:Byte(get(text, 0, ''), a:position.column) + 1]
 endfunction
 
 function! FerretVimPoint(buffer, line, column) abort
   let text = getbufline(a:buffer, a:line)
-  return {'line': a:line - 1, 'column': ferret#text#character(text[0], a:column - 1)}
+  return {'line': a:line - 1, 'column': s:Character(text[0], a:column - 1)}
 endfunction
 
-function! FerretVimWait(Test, label) abort
+function! FerretVimWait(Test, label, ...) abort
   let start = reltime()
-  while reltimefloat(reltime(start)) < 8
+  while reltimefloat(reltime(start)) < get(a:000, 0, 8)
     let result = a:Test()
     if !empty(result)
       return result

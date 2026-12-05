@@ -111,6 +111,150 @@ function! s:LanguageInteractions() abort
   highlight clear FerretSemantickeyword
 endfunction
 
+function! s:LanguagePositions() abort
+  let buffer = s:Open('coordinates.fql', 'return true')
+  for separator in ["\u2028", "\u2029", "\r"]
+    call s:Edit('let v = "first' . separator . "second\"\nreturn )")
+    let result = FerretVimLanguage('diagnostics', {}, buffer)
+    call assert_equal({'line': 1, 'column': 7}, result.diagnostics[0].range.start)
+    let item = getloclist(0)[0]
+    call assert_equal([2, 8, 2, 9], [item.lnum, item.col, item.end_lnum, item.end_col])
+  endfor
+
+  " A real cursor request and its result both cross a logical line separator.
+  call s:Edit("let prefix = \"one\u2028two\"\nfunc revised(x) => x\nreturn revised(1)")
+  let target = FerretVimLanguage('definition', {'position': {'line': 2, 'column': 9}}, buffer)
+  call assert_equal({'line': 1, 'column': 5}, target.target.position)
+  call s:Edit("LET prefix=\"one\u2028two\"\nRETURN {a:1}")
+  call FerretVimLanguage('format', {}, buffer)
+  call assert_equal('return { a: 1 }', getline('$'))
+  silent undo
+  call assert_equal('RETURN {a:1}', getline('$'))
+
+  for separator in ["\n", "\r", "\u2028", "\u2029"]
+    let text = 'a' . separator . "\u0301b"
+    let positions = ferret#position#index(text, 0)
+    let expected = separator ==# "\n" ? [2, 3] : [1, strlen(text)]
+    call assert_equal(expected, ferret#position#point(positions, 1, 1))
+    call assert_equal({'line': 1, 'character': 1}, call('ferret#position#cursor', [positions] + expected))
+  endfor
+  call assert_equal([['a', "\u0301b"], 0], ferret#text#parts("a\n\u0301b"))
+  let sample = "🙂e\u0301\u2028\u2029x\r\ny\r"
+  let positions = ferret#position#index(sample, 0)
+  for [line, unit, row, col, byte] in [[0, 0, 1, 1, 0], [0, 2, 1, 5, 4], [0, 3, 1, 6, 5],
+        \ [0, 4, 1, 8, 7], [1, 0, 1, 11, 10], [2, 0, 1, 14, 13],
+        \ [3, 0, 2, 1, 16], [4, 0, 2, 3, 18]]
+    let pos = {'line': line, 'character': unit}
+    call assert_equal([row, col], ferret#position#point(positions, line, unit))
+    call assert_equal(pos, ferret#position#cursor(positions, row, col))
+    call assert_equal(byte, ferret#position#offset(positions, pos))
+  endfor
+  for [text, eol, expected] in [["x\n", 1, [1, 2]], ["x\n", 0, [2, 1]]]
+    let positions = ferret#position#index(text, eol)
+    call assert_equal(expected, ferret#position#point(positions, 1, 0))
+    call assert_equal(2, ferret#position#offset(positions, {'line': 1, 'character': 0}))
+    call assert_equal({'line': 0, 'character': 1}, ferret#position#cursor(positions, 1, 2))
+  endfor
+  call assert_equal([1, 1], ferret#position#point(ferret#position#index('', 1), 0, 0))
+  let positions = ferret#position#index('🙂', 0)
+  for [Func, args] in [['ferret#position#cursor', [1, 2]], ['ferret#position#point', [0, 1]],
+        \ ['ferret#position#point', [0, 3]], ['ferret#position#point', [1, 0]]]
+    try
+      call call(Func, [positions] + args)
+      call assert_report('accepted invalid coordinates ' . string(args))
+    catch /^Ferret:/
+    endtry
+  endfor
+
+  call s:Edit("return 1\n")
+  let before = FerretVimWait({-> ferret#language#diagnostics(buffer)}, 'one displayed row')
+  call append(1, '')
+  setlocal noendofline
+  doautocmd TextChanged
+  call cursor(2, 1)
+  FerretInfo
+  let after = FerretVimWait({-> ferret#language#diagnostics(buffer)}, 'second displayed row')
+  call assert_true(after.version > before.version)
+  call assert_equal("return 1\n", ferret#text#source(buffer))
+
+  call s:Edit('return [' . repeat('1,', 799) . '1]')
+  call FerretVimWait({-> len(prop_list(1)) == 801}, 'all semantic token properties')
+  call assert_equal([1, 1607], [prop_list(1)[0].col, prop_list(1)[-1].col])
+
+  let encoding = &encoding
+  try
+    set encoding=latin1
+    call s:Edit('let v = "' . nr2char(233) . '"' . "\rreturn )")
+    let result = FerretVimLanguage('diagnostics', {}, buffer)
+    call assert_equal({'line': 0, 'column': 19}, result.diagnostics[0].range.start)
+  finally
+    let &encoding = encoding
+  endtry
+endfunction
+
+function! s:LanguageInputOutline() abort
+  let buffer = s:Open('choices.fql', 'return true')
+  call s:Edit("func revised(x) => x\nreturn revised(1)")
+  call cursor(2, 8)
+  FerretSymbols
+  let popup = FerretVimWait({-> get(popup_list(), 0, 0)}, 'outline choices')
+  " Use the real outline context to exercise the inputlist path on +popupwin builds.
+  let Callback = popup_getoptions(popup).callback
+  let [context, points] = get(Callback, 'args')
+  let InputChoice = function(substitute(get(Callback, 'name'), 'PopupChoice$', 'InputChoice', ''))
+  let labels = getbufline(winbufnr(popup), 1, '$')
+  call popup_close(popup, -1)
+  call feedkeys("0\<CR>", 'nt')
+  call InputChoice(context, points, labels)
+  call assert_equal([2, 8], getcurpos()[1:2])
+  call cursor(2, 9)
+  call feedkeys("1\<CR>", 'nt')
+  call InputChoice(context, points, labels)
+  call assert_equal([2, 9], getcurpos()[1:2])
+  call cursor(2, 8)
+  call feedkeys("1\<CR>", 'nt')
+  call InputChoice(context, points, labels)
+  call assert_equal([1, 6], getcurpos()[1:2])
+endfunction
+
+function! s:LanguageWatchdog() abort
+  let original = g:ferret.language_server_path
+  try
+    let g:ferret.language_server_path = $EDITORIUM_VIM_CATALOG_PROXY
+    FerretLanguageRestart
+    let sibling = s:Open('watch-sibling.fql', 'return 2')
+    let source = s:Open('watch.fql', 'return 1')
+    call FerretVimWait({-> ferret#language#diagnostics(source)}, 'initial analysis')
+    let pid = ferret#lsp#status().pid
+    call s:Edit('return ) // hold watchdog')
+    FerretInfo
+    call ferret#lsp#notify('editoriumTest/replyWhileBlocked', {'textDocument': {'uri': ferret#text#uri(expand('%:p'))}})
+    call system(shellescape($EDITORIUM_VIM_CATALOG_PROXY) . ' block-vim')
+    call assert_equal(0, v:shell_error)
+    let popup = FerretVimWait({-> get(popup_list(), 0, 0)}, 'queued hover')
+    call assert_equal(['queued hover'], getbufline(winbufnr(popup), 1, '$'))
+    call popup_close(popup)
+    let current = FerretVimWait({-> ferret#language#diagnostics(source)}, 'queued publication')
+    call assert_equal(1, len(current.diagnostics))
+    execute 'buffer ' . sibling
+    call s:Edit('return 3')
+    call assert_equal([], FerretVimLanguage('diagnostics', {}, sibling).diagnostics)
+    call assert_equal(pid, ferret#lsp#status().pid)
+
+    FerretInfo
+    call assert_match('timed out on textDocument/hover', FerretVimWait({-> ferret#lsp#status().failure}, 'silent request timeout', 12))
+    FerretLanguageRestart
+    call FerretVimWait({-> ferret#language#diagnostics(sibling)}, 'restored analysis')
+    call s:Edit('return ) // hold publication only')
+    call assert_match('stopped acknowledging document changes', FerretVimWait({-> ferret#lsp#status().failure}, 'silent publication timeout', 12))
+    FerretLanguageRestart
+    call FerretVimWait({-> ferret#language#diagnostics(sibling)}, 'analysis after silent publication')
+  finally
+    let g:ferret.language_server_path = original
+    call ferret#language#stop()
+  endtry
+endfunction
+
 function! s:LanguageStaleness() abort
   let original = g:ferret.language_server_path
   try
@@ -210,6 +354,7 @@ function! s:LanguageExecution() abort
 endfunction
 
 function! FerretVimLanguageCases() abort
-  return map(['LanguageDiagnostics', 'LanguageInteractions', 'LanguageStaleness', 'LanguageDependencies', 'LanguageExecution'],
+  return map(['LanguageDiagnostics', 'LanguageInteractions', 'LanguageStaleness', 'LanguagePositions', 'LanguageInputOutline',
+        \ 'LanguageWatchdog', 'LanguageDependencies', 'LanguageExecution'],
         \ {_, name -> [name, function('s:' . name)]})
 endfunction

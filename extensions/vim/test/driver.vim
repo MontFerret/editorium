@@ -75,8 +75,8 @@ function! s:Edit(params) abort
     let source = ferret#text#source(buffer)
     let first = a:params.range.start
     let last = a:params.range.end
-    let start = ferret#text#offset(source, {'line': first.line, 'character': first.column})
-    let end = ferret#text#offset(source, {'line': last.line, 'character': last.column})
+    let start = FerretVimOffset(source, {'line': first.line, 'character': first.column})
+    let end = FerretVimOffset(source, {'line': last.line, 'character': last.column})
     let text = strpart(source, 0, start) . text . strpart(source, end)
   endif
   let [lines, eol] = ferret#text#parts(text)

@@ -20,50 +20,9 @@ function! ferret#text#source(buffer) abort
   return join(lines, "\n") . (getbufvar(a:buffer, '&endofline') ? "\n" : '')
 endfunction
 
-function! ferret#text#character(line, byte) abort
-  if a:byte < 0 || a:byte > strlen(a:line)
-    throw 'Ferret: invalid byte column'
-  endif
-  let character = 0
-  let prefix = str2list(strpart(a:line, 0, a:byte))
-  if byteidxcomp(a:line, len(prefix)) != a:byte
-    throw 'Ferret: byte column splits a character'
-  endif
-  for codepoint in prefix
-    let character += codepoint > 0xffff ? 2 : 1
-  endfor
-  return character
-endfunction
-
-function! ferret#text#byte(line, character) abort
-  let remaining = a:character
-  let index = 0
-  for codepoint in str2list(a:line)
-    if remaining <= 0
-      break
-    endif
-    let remaining -= codepoint > 0xffff ? 2 : 1
-    let index += 1
-  endfor
-  if remaining != 0
-    throw 'Ferret: UTF-16 column is outside the line or splits a character'
-  endif
-  return byteidxcomp(a:line, index)
-endfunction
-
-function! ferret#text#offset(text, position) abort
-  let lines = split(a:text, "\n", 1)
-  let line = a:position.line
-  if line < 0 || line >= len(lines)
-    throw 'Ferret: source line is outside the document'
-  endif
-  let start = line == 0 ? 0 : strlen(join(lines[: line - 1], "\n")) + 1
-  return start + ferret#text#byte(lines[line], a:position.character)
-endfunction
-
 function! ferret#text#parts(text) abort
-  let lines = split(a:text, "\n", 1)
-  let eol = a:text =~# "\n$"
+  let lines = split(a:text, '\Z\n', 1)
+  let eol = strpart(a:text, strlen(a:text) - 1) ==# "\n"
   if eol
     call remove(lines, -1)
   endif

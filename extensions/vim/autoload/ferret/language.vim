@@ -4,7 +4,7 @@ let s:documents = {}
 let s:uris = {}
 let s:deliveries = {}
 let s:source_pending = 0
-let s:source_timer = 0
+let s:source_watch = {}
 let s:version = 0
 let s:lifetime = 0
 let s:insert = 0
@@ -59,7 +59,7 @@ endfunction
 
 function! s:Clear(document) abort
   let a:document.diagnostics = v:null
-  let a:document.entries = ferret#presentation#diagnostics(a:document.buffer, [])
+  let a:document.entries = ferret#presentation#diagnostics(a:document.buffer, {}, [])
   call ferret#presentation#clear_tokens(a:document.buffer)
   call ferret#presentation#dismiss(a:document.buffer)
 endfunction
@@ -70,24 +70,28 @@ function! s:Invalidate(document) abort
   let a:document.queued = {}
   let a:document.tokens = 0
   let a:document.invalidated = 1
+  let a:document.positions = {}
   for id in values(pending)
     call ferret#lsp#cancel(id)
   endfor
   call s:Clear(a:document)
 endfunction
 
-function! s:SourceTimeout(timer) abort
-  let s:source_timer = 0
-  if !s:stopping
+function! s:SourceTimeout(generation, timer) abort
+  if !s:stopping && !empty(s:deliveries) && get(s:source_watch, 'timer', -1) == a:timer
+        \ && a:generation == ferret#lsp#status().generation
     call ferret#lsp#fail('Ferret language server stopped acknowledging document changes')
   endif
 endfunction
 
 function! s:WatchSource() abort
-  if s:source_timer != 0
-    call timer_stop(s:source_timer)
+  if !empty(s:source_watch)
+    call timer_stop(s:source_watch.timer)
+    let s:source_watch = {}
   endif
-  let s:source_timer = empty(s:deliveries) || s:stopping ? 0 : timer_start(8000, function('s:SourceTimeout'))
+  if !empty(s:deliveries) && !s:stopping
+    let s:source_watch = ferret#lsp#watch(function('s:SourceTimeout', [ferret#lsp#status().generation]))
+  endif
 endfunction
 
 function! s:Delivery(uri) abort
@@ -131,10 +135,10 @@ function! s:Sync(document) abort
     return 0
   endif
   let text = ferret#text#source(a:document.buffer)
-  if a:document.version > 0 && !a:document.invalidated && text ==# a:document.text
+  let eol = getbufvar(a:document.buffer, '&endofline')
+  if a:document.version > 0 && !a:document.invalidated && text ==# a:document.text && eol == a:document.eol
     let a:document.sync_waiting = 0
     let a:document.tick = getbufvar(a:document.buffer, 'changedtick')
-    let a:document.eol = getbufvar(a:document.buffer, '&endofline')
     return 1
   endif
   let delivery = get(s:deliveries, a:document.uri, {'versions': []})
@@ -144,15 +148,16 @@ function! s:Sync(document) abort
   endif
   let a:document.sync_waiting = 0
   let a:document.tick = getbufvar(a:document.buffer, 'changedtick')
-  let a:document.eol = getbufvar(a:document.buffer, '&endofline')
+  let a:document.eol = eol
   let previous = a:document.version
   let s:version += 1
   let a:document.version = s:version
   let a:document.invalidated = 0
   let a:document.text = text
+  let a:document.positions = ferret#position#index(text, a:document.eol)
   call add(s:Delivery(a:document.uri).versions, s:version)
   let s:source_pending += 1
-  if s:source_timer == 0
+  if empty(s:source_watch)
     call s:WatchSource()
   endif
   let identity = {'uri': a:document.uri, 'version': s:version}
@@ -216,9 +221,8 @@ function! ferret#language#track(buffer) abort
     if tick == document.tick && eol == document.eol
       return
     endif
-    if ferret#text#source(a:buffer) ==# document.text
+    if eol == document.eol && ferret#text#source(a:buffer) ==# document.text
       let document.tick = tick
-      let document.eol = eol
       return
     endif
     call s:Invalidate(document)
@@ -241,7 +245,7 @@ function! ferret#language#detach(buffer) abort
   call s:Invalidate(document)
   if document.version > 0 && !empty(ferret#lsp#status().capabilities)
     call add(s:Delivery(document.uri).closes, document.version)
-    if s:source_timer == 0
+    if empty(s:source_watch)
       call s:WatchSource()
     endif
     try
@@ -332,12 +336,11 @@ function! s:CurrentDocument(document) abort
   let tick = getbufvar(a:document.buffer, 'changedtick')
   let eol = getbufvar(a:document.buffer, '&endofline')
   if tick != a:document.tick || eol != a:document.eol
-    if ferret#text#source(a:document.buffer) !=# a:document.text
+    if eol != a:document.eol || ferret#text#source(a:document.buffer) !=# a:document.text
       return 0
     endif
     " Vim can advance changedtick without changing the submitted text.
     let a:document.tick = tick
-    let a:document.eol = eol
   endif
   return 1
 endfunction
@@ -350,7 +353,7 @@ function! ferret#language#publication(params) abort
     if empty(document) || document.version != published || !s:CurrentDocument(document)
       return
     endif
-    let document.entries = ferret#presentation#diagnostics(document.buffer, a:params.diagnostics)
+    let document.entries = ferret#presentation#diagnostics(document.buffer, document.positions, a:params.diagnostics)
     let document.diagnostics = a:params.diagnostics
     if has('textprop') && has_key(ferret#lsp#status().capabilities, 'semanticTokensProvider')
       let document.tokens = document.version
@@ -373,7 +376,7 @@ function! s:Tokens(buffer, lifetime, version, result, error) abort
   endif
   if a:version == document.version && s:CurrentDocument(document) && empty(a:error)
     let legend = ferret#lsp#status().capabilities.semanticTokensProvider.legend.tokenTypes
-    call ferret#presentation#tokens(a:buffer, a:result is v:null ? [] : a:result.data, legend)
+    call ferret#presentation#tokens(a:buffer, document.positions, a:result is v:null ? [] : a:result.data, legend)
   endif
 endfunction
 
@@ -486,12 +489,13 @@ function! s:Request(document, context) abort
     let a:document.queued = a:context
     return
   endif
+  let a:context.positions = a:document.positions
   let params = {'textDocument': {'uri': a:document.uri}}
   if method ==# 'formatting'
     let params.options = {'tabSize': shiftwidth(), 'insertSpaces': &l:expandtab ? v:true : v:false}
   elseif method !=# 'documentSymbol'
     let [line, col] = a:context.cursor
-    let params.position = {'line': line - 1, 'character': ferret#text#character(getline(line), col - 1)}
+    let params.position = ferret#position#cursor(a:document.positions, line, col)
   endif
   if has_key(a:document.pending, method)
     call ferret#lsp#cancel(remove(a:document.pending, method))

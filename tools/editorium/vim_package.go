@@ -21,7 +21,7 @@ import (
 const vimPackageName = "ferret-vim"
 
 var vimRuntimeFiles = []string{
-	"autoload/ferret/language.vim", "autoload/ferret/lsp.vim", "autoload/ferret/presentation.vim",
+	"autoload/ferret/language.vim", "autoload/ferret/lsp.vim", "autoload/ferret/position.vim", "autoload/ferret/presentation.vim",
 	"autoload/ferret/rpc.vim", "autoload/ferret/runtime.vim", "autoload/ferret/text.vim", "doc/ferret.txt", "ftdetect/ferret.vim",
 	"ftplugin/ferret.vim", "plugin/ferret.vim", "syntax/ferret.vim",
 }

@@ -16,12 +16,13 @@ import com.intellij.lang.documentation.ide.IdeDocumentationTargetProvider
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
-import com.intellij.testFramework.EditorTestUtil
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.backend.documentation.DocumentationData
 import com.intellij.psi.PsiDocumentManager
+import com.intellij.testFramework.EditorTestUtil
 import com.intellij.testFramework.PlatformTestUtil
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
@@ -31,6 +32,7 @@ import java.util.concurrent.TimeUnit
 
 internal class NativeLanguageInsight(
     private val project: Project,
+    private val documentUri: (VirtualFile) -> String,
 ) {
     fun perform(
         method: String,
@@ -66,12 +68,7 @@ internal class NativeLanguageInsight(
                     val current = files.selectedTextEditor
                     current != null && (current !== editor || current.caretModel.offset != before)
                 }, 12)
-                val target = requireNotNull(files.selectedTextEditor)
-                val file = requireNotNull(FileDocumentManager.getInstance().getFile(target.document))
-                val offset = target.caretModel.offset
-                val line = target.document.getLineNumber(offset)
-                val column = offset - target.document.getLineStartOffset(line)
-                mapOf("target" to mapOf("path" to file.toNioPath().toString(), "position" to mapOf("line" to line, "column" to column)))
+                mapOf("target" to selectedNavigationTarget(files))
             }
 
             "signature" -> {
@@ -79,11 +76,12 @@ internal class NativeLanguageInsight(
                 val offset = requireNotNull(at)
                 val line = document.getLineNumber(offset)
                 val column = offset - document.getLineStartOffset(line)
+                val uri = documentUri(psi.virtualFile)
                 val log = requireNotNull(NativeDiagnosticPublication().currentLog())
                 val baseline = Files.readString(log).lineSequence().count() - 1
                 EditorTestUtil.executeAction(editor, "ParameterInfo")
                 val reply = CompletableFuture.supplyAsync {
-                    signatureLabels(log, baseline, psi.virtualFile.url, line, column)
+                    signatureLabels(log, baseline, uri, line, column)
                 }
                 PlatformTestUtil.waitWithEventsDispatching("Parameter Info response", reply::isDone, 10)
                 mapOf("signatures" to reply.get())
@@ -155,16 +153,7 @@ internal class NativeLanguageInsight(
                 }
             }
         }, 12)
-        val selected = requireNotNull(manager.selectedTextEditor)
-        val offset = selected.caretModel.offset
-        val line = selected.document.getLineNumber(offset)
-        return mapOf(
-            "symbols" to labels,
-            "target" to mapOf(
-                "path" to file.toNioPath().toString(),
-                "position" to mapOf("line" to line, "column" to offset - selected.document.getLineStartOffset(line)),
-            ),
-        )
+        return mapOf("symbols" to labels, "target" to selectedNavigationTarget(manager))
     }
 
     private fun structureItems(root: StructureViewTreeElement): List<StructureViewTreeElement> =
@@ -198,4 +187,16 @@ internal class NativeLanguageInsight(
         }
         error("Parameter Info did not receive a reply at $uri:$line:$column")
     }
+}
+
+internal fun selectedNavigationTarget(manager: FileEditorManager): Map<String, Any> {
+    val editor = requireNotNull(manager.selectedTextEditor)
+    val document = editor.document
+    val file = requireNotNull(FileDocumentManager.getInstance().getFile(document))
+    val offset = editor.caretModel.offset
+    val line = document.getLineNumber(offset)
+    return mapOf(
+        "path" to file.toNioPath().toString(),
+        "position" to mapOf("line" to line, "column" to offset - document.getLineStartOffset(line)),
+    )
 }

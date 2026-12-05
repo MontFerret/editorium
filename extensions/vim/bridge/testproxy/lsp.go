@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type languagePacket struct {
@@ -111,6 +112,20 @@ func languageFixture(input io.Reader, output io.Writer) error {
 		case "textDocument/hover":
 			requests[doc.URI] = packet.ID
 			err = mark("hover-held")
+		case "editoriumTest/replyWhileBlocked":
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				if _, err := os.Stat("editor-blocked"); err == nil {
+					break
+				} else if !os.IsNotExist(err) || time.Now().After(deadline) {
+					return fmt.Errorf("waiting for blocked editor: %w", err)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if err = publishHeld(doc.URI, held); err == nil {
+				err = reply(requests[doc.URI], map[string]any{"contents": "queued hover"})
+				delete(requests, doc.URI)
+			}
 		case "editoriumTest/releaseDiagnostic":
 			err = publishHeld(doc.URI, held)
 		case "editoriumTest/budgetBarrier":

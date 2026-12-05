@@ -142,7 +142,7 @@ func symbolInformation(s *languageSession) error {
 }
 
 func signatures(s *languageSession) error {
-	d := s.open("document.open", "query.fql")
+	d := s.open("document.open", "signature #1.fql")
 	s.diagnose(d, nil, nil)
 	original := d.Text
 	d = s.edit(d, "return math::abs(-1)", nil)
